@@ -460,6 +460,68 @@ export async function updateQuestion(
 export async function deleteQuestion(accessToken: string, id: string): Promise<void> {
   return apiDelete(`/questions/${id}`, accessToken);
 }
+/ --- Email schedules (instructor/admin): send to students enrolled in an exam ---
+export interface ApiEmailSchedule {
+  id: string;
+  createdById: string;
+  cronExpression: string;
+  subject: string;
+  body: string;
+  examId: string | null;
+  isActive: boolean;
+  lastRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: { id: string; firstName: string; lastName: string; email: string };
+  exam?: { id: string; title: string } | null;
+}
+
+export interface ListEmailSchedulesResponse {
+  schedules: ApiEmailSchedule[];
+  emailConfigured: boolean;
+}
+
+export async function listEmailSchedules(accessToken: string): Promise<ListEmailSchedulesResponse> {
+  const res = await fetch(`${API_V1}/email-schedules`, {
+    method: "GET",
+    headers: getAuthHeaders(accessToken),
+    credentials: "include",
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (json as { error?: { message?: string }; message?: string })?.error?.message ?? (json as { message?: string })?.message ?? `Request failed (${res.status})`;
+    throw new Error(msg);
+  }
+  const data = (json as ApiResponse<ListEmailSchedulesResponse>).data;
+  return data ?? { schedules: [], emailConfigured: false };
+}
+
+export async function createEmailSchedule(
+  accessToken: string,
+  payload: { cronExpression: string; subject: string; body: string; examId: string }
+): Promise<ApiEmailSchedule> {
+  return apiPost<ApiEmailSchedule>("/email-schedules", accessToken, payload);
+}
+
+export async function getEmailSchedule(accessToken: string, id: string): Promise<ApiEmailSchedule> {
+  return apiGet<ApiEmailSchedule>(`/email-schedules/${id}`, accessToken);
+}
+
+export async function updateEmailSchedule(
+  accessToken: string,
+  id: string,
+  payload: { cronExpression?: string; subject?: string; body?: string; examId?: string | null; isActive?: boolean }
+): Promise<ApiEmailSchedule> {
+  return apiPatch<ApiEmailSchedule>(`/email-schedules/${id}`, accessToken, payload);
+}
+
+export async function deleteEmailSchedule(accessToken: string, id: string): Promise<void> {
+  return apiDelete(`/email-schedules/${id}`, accessToken);
+}
+
+export async function runEmailScheduleNow(accessToken: string, id: string): Promise<void> {
+  await apiPost(`/email-schedules/${id}/run-now`, accessToken, {});
+}
 
 // --- Analytics & Reporting API ---
 export interface ExamAnalytics {
@@ -574,3 +636,4 @@ export async function assignTimeExtension(
 }
 
 export { API_BASE, AUTH_PREFIX };
+

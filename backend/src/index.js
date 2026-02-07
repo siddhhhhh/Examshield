@@ -3,6 +3,7 @@ import app from './app.js';
 import { PORT, NODE_ENV } from './constants.js';
 import { connectDatabase, disconnectDatabase } from './db/connection.js';
 import { connectRedis, disconnectRedis } from './db/redis.js';
+import { startEmailScheduler, stopEmailScheduler } from './services/emailCron.service.js';
 
 // Part 1: Environment validation at startup
 const requiredEnvVars = ['DATABASE_URL', 'JWT_SECRET'];
@@ -37,6 +38,9 @@ const startServer = async () => {
     // Connect to Redis (optional)
     await connectRedis();
 
+    // Start email cron scheduler (loads active schedules from DB)
+    await startEmailScheduler();
+
     // Start server
     server = app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
@@ -54,6 +58,7 @@ const gracefulShutdown = async (signal) => {
   if (server) {
     server.close(async () => {
       try {
+        stopEmailScheduler();
         await disconnectDatabase();
         await disconnectRedis();
         console.log('✅ Closed all connections');

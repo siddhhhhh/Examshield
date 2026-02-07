@@ -76,8 +76,7 @@ import accommodationRoutes from './routes/accommodation.routes.js';
 import gradingRoutes from './routes/grading.routes.js';
 import violationRoutes from "./routes/violation.routes.js";
 import geminiRoutes from "./routes/gemini.routes.js";
-
-
+import emailScheduleRoutes from "./routes/emailSchedule.routes.js";
 
 // ---- AI (Gemini) - instructor only ----
 app.use(`${API_PREFIX}/ai`, geminiRoutes);
@@ -99,6 +98,7 @@ app.use(`${API_PREFIX}/question-banks`, questionBankRoutes);
 app.use(`${API_PREFIX}/questions`, questionRoutes);
 app.use(`${API_PREFIX}/exams`, examRoutes);
 app.use(`${API_PREFIX}/accommodations`, accommodationRoutes);
+app.use(`${API_PREFIX}/email-schedules`, emailScheduleRoutes);
 app.use(API_PREFIX, gradingRoutes);
 
 // 404 handler
