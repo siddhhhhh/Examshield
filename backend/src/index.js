@@ -1,6 +1,10 @@
+import 'dotenv/config';
 import app from './app.js';
 import { PORT, NODE_ENV } from './constants.js';
-import { connectDatabase } from './db/connection.js';
+import { connectDatabase, disconnectDatabase } from './db/connection.js';
+import { connectRedis, disconnectRedis } from './db/redis.js';
+
+let server = null;
 
 const startServer = async () => {
   try {
@@ -8,8 +12,11 @@ const startServer = async () => {
     await connectDatabase();
     console.log('✅ Database connected successfully');
 
+    // Connect to Redis (optional)
+    await connectRedis();
+
     // Start server
-    app.listen(PORT, () => {
+    server = app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
       console.log(`📝 Environment: ${NODE_ENV}`);
       console.log(`🌐 API available at http://localhost:${PORT}`);
@@ -19,6 +26,28 @@ const startServer = async () => {
     process.exit(1);
   }
 };
+
+const gracefulShutdown = async (signal) => {
+  console.log(`\n${signal} received. Shutting down gracefully...`);
+  if (server) {
+    server.close(async () => {
+      try {
+        await disconnectDatabase();
+        await disconnectRedis();
+        console.log('✅ Closed all connections');
+        process.exit(0);
+      } catch (err) {
+        console.error('❌ Error during shutdown:', err);
+        process.exit(1);
+      }
+    });
+  } else {
+    process.exit(0);
+  }
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // Handle unhandled promise rejections
 process.on('unhandledRejection', (err) => {

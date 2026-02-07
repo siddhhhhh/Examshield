@@ -6,6 +6,7 @@ A Node.js backend API built with Express.js, PostgreSQL, Prisma, and Supabase.
 
 - 🚀 Express.js REST API
 - 🗄️ PostgreSQL database with Prisma ORM
+- ⚡ Redis caching (optional)
 - 🔐 Supabase integration ready
 - 📦 Modular project structure
 - ✅ Input validation
@@ -51,10 +52,14 @@ Copy `.env.example` to `.env` and fill in your values:
 cp .env.example .env
 ```
 
-Update the `.env` file with your database connection string:
+Update the `.env` file with your database connection string and optional Redis URL:
 
 ```env
 DATABASE_URL="postgresql://user:password@host:port/database?schema=public"
+
+# Optional: Redis for caching (leave empty to disable)
+REDIS_URL=redis://localhost:6379
+CACHE_TTL_SECONDS=300
 ```
 
 For Supabase, you can get your connection string from the Supabase dashboard:
@@ -101,7 +106,7 @@ The server will start on `http://localhost:3000` (or the port specified in your 
 ## API Endpoints
 
 ### Health Check
-- `GET /health` - Server health status
+- `GET /health` - Server health status (includes `redis`: `connected` | `disabled` | `disconnected`)
 
 ### Users
 - `GET /api/v1/users` - Get all users
@@ -119,6 +124,16 @@ The server will start on `http://localhost:3000` (or the port specified in your 
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY`
+
+## Redis (optional)
+
+Redis is used for response caching (e.g. `GET /api/v1/users/:id`). To enable:
+
+1. Install and run Redis locally or use a hosted service (e.g. Upstash, Redis Cloud).
+2. Set `REDIS_URL` in `.env` (e.g. `redis://localhost:6379`).
+3. Optionally set `CACHE_TTL_SECONDS` (default: 300).
+
+If `REDIS_URL` is not set, the app runs without Redis and all cache helpers no-op.
 
 ## Development
 

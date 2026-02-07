@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
 import { API_PREFIX } from './constants.js';
+import { getRedis } from './db/redis.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFoundHandler } from './middlewares/notFoundHandler.js';
 import userRoutes from './routes/userRoutes.js';
@@ -32,11 +33,22 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 // Health check route
-app.get('/health', (req, res) => {
+app.get('/health', async (req, res) => {
+  const redis = getRedis();
+  let redisStatus = 'disabled';
+  if (redis) {
+    try {
+      await redis.ping();
+      redisStatus = 'connected';
+    } catch {
+      redisStatus = 'disconnected';
+    }
+  }
   res.status(200).json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
+    redis: redisStatus,
   });
 });
 
