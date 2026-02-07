@@ -7,6 +7,7 @@ import {
   goToQuestion, nextQuestion, prevQuestion, tick, submitExam, restoreState,
 } from "@/store/slices/examSlice";
 import { addExamAttempt, addAuditEvent } from "@/store/slices/dataSlice";
+import { clearVerification } from "@/store/slices/verificationSlice";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { useExamPersistence } from "@/hooks/useExamPersistence";
 import { useExamProctor } from "@/hooks/useExamProctor";
@@ -75,11 +76,72 @@ const TakeExam = () => {
     studentId: user?.id || "anonymous",
   });
 
+  // ── Check for saved exam state BEFORE initializing ────────
+  useEffect(() => {
+    if (examStatus === "idle" && id && !hasInitialized.current) {
+      async function checkForSavedState() {
+        try {
+          const { getExamState } = await import("@/lib/indexedDb");
+          const savedState = await getExamState(attemptId);
+          
+          if (savedState && savedState.examId === id && savedState.exam && savedState.questions && savedState.questions.length > 0) {
+            // Restore from saved state - use the exact same question order
+            const exam = savedState.exam;
+            const questions = savedState.questions; // Use saved order, don't reshuffle
+            
+            dispatch(startExam({ exam, questions }));
+            
+            // Restore timer and question index immediately
+            const now = Date.now();
+            const downtime = Math.floor((now - savedState.lastSeenAt) / 1000);
+            const gracePeriod = 30;
+            let restoredTime = savedState.remainingTime;
+            
+            if (downtime > gracePeriod) {
+              const excess = downtime - gracePeriod;
+              restoredTime = Math.max(0, savedState.remainingTime - excess);
+            }
+            
+            // Use setTimeout to ensure exam is started before restoring state
+            setTimeout(() => {
+              dispatch(restoreState({ 
+                remainingTime: restoredTime, 
+                currentQuestionIndex: Math.min(savedState.currentQuestionIndex, questions.length - 1)
+              }));
+            }, 100);
+            
+            setWasRestored(true);
+            setTimeout(() => setWasRestored(false), 5000);
+            hasInitialized.current = true;
+            return;
+          }
+        } catch (error) {
+          console.error("Error checking saved state:", error);
+        }
+        
+        // No saved state found - initialize new exam
+        const exam = allExams.find((e) => e.id === id);
+        const examQuestions = allQuestions.filter((q) => q.examId === id);
+        if (exam && examQuestions.length > 0) {
+          const seed = `${user?.id || "anon"}-${id}`;
+          const shuffled = seededShuffle(examQuestions, seed);
+          dispatch(startExam({ exam, questions: shuffled }));
+          hasInitialized.current = true;
+        }
+      }
+      
+      checkForSavedState();
+    }
+  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id, attemptId]);
+
   // ── Timer persistence hook (crash/refresh recovery) ───────
   const { clearState: clearExamPersistence } = useExamPersistence({
     attemptId,
     remainingTime: timeRemaining,
     currentQuestionIndex,
+    examId: id || "",
+    exam: currentExam,
+    questions: questions,
     gracePeriod: 30, // 30 seconds grace period
     onRestore: useCallback((restoredTime: number, restoredIndex: number) => {
       if (hasInitialized.current && examStatus === "in-progress") {
@@ -106,6 +168,14 @@ const TakeExam = () => {
       }
     }
   }, [id, examStatus, dispatch, allExams, allQuestions, user?.id]);
+
+  // CLEAR verification AFTER proctoring is ready and exam starts
+  // This ensures the student must verify ID again for next exam attempt
+  useEffect(() => {
+    if (examStatus === "in-progress" && proctoringReady) {
+      dispatch(clearVerification());
+    }
+  }, [examStatus, proctoringReady, dispatch]);
 
   // Mark as initialized after exam starts
   useEffect(() => {
@@ -261,7 +331,10 @@ const TakeExam = () => {
               <Button
                 onClick={async () => {
                   const granted = await requestPermission();
-                  if (granted) setProctoringReady(true);
+                  if (granted) {
+                    // Auto-start exam immediately after permissions granted
+                    setProctoringReady(true);
+                  }
                 }}
                 className="w-full gradient-primary text-primary-foreground border-0 h-11"
               >
@@ -269,19 +342,24 @@ const TakeExam = () => {
                 Enable Camera & Microphone
               </Button>
             )}
-            {permissionStatus === "granted" && (
-              <Button
-                onClick={() => setProctoringReady(true)}
-                className="w-full gradient-primary text-primary-foreground border-0 h-11"
-              >
-                <ShieldCheck className="h-4 w-4 mr-2" />
-                Start Exam
-              </Button>
+            {permissionStatus === "granted" && !proctoringReady && (
+              <div className="text-center py-4">
+                <div className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                  <span>Starting exam...</span>
+                </div>
+              </div>
             )}
             {permissionStatus === "denied" && (
               <div className="space-y-3">
                 <Button
-                  onClick={requestPermission}
+                  onClick={async () => {
+                    const granted = await requestPermission();
+                    if (granted) {
+                      // Auto-start exam immediately after permissions granted
+                      setProctoringReady(true);
+                    }
+                  }}
                   variant="outline"
                   className="w-full h-11"
                 >

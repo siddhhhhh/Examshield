@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { AnimatedCounter } from "@/components/shared/AnimatedCounter";
 import { useAppSelector } from "@/hooks/useAppDispatch";
+import { useExamNavigation } from "@/hooks/useExamNavigation";
 import { motivationalQuotes } from "@/data/mockData";
 import { useNavigate } from "react-router-dom";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
@@ -18,6 +19,7 @@ const StudentDashboard = () => {
   const { user } = useAppSelector((s) => s.auth);
   const { exams, examAttempts } = useAppSelector((s) => s.data);
   const navigate = useNavigate();
+  const { navigateToExam } = useExamNavigation();
 
   const upcomingExams = exams.filter(
     (e) => e.status === "upcoming" || e.status === "in-progress"
@@ -111,7 +113,7 @@ const StudentDashboard = () => {
               className="gradient-primary text-primary-foreground border-0 animate-pulse-glow shrink-0"
               onClick={() => {
                 const inProgress = exams.find((e) => e.status === "in-progress");
-                if (inProgress) navigate(`/exam/${inProgress.id}`);
+                if (inProgress) navigateToExam(inProgress.id);
               }}
             >
               <Play className="h-4 w-4 mr-2" /> Resume Exam
@@ -130,7 +132,7 @@ const StudentDashboard = () => {
                 <Card
                   key={exam.id}
                   className="hover-lift card-premium border-0 cursor-pointer"
-                  onClick={() => navigate(`/exam/${exam.id}`)}
+                  onClick={() => navigateToExam(exam.id)}
                 >
                   <CardHeader className="pb-3">
                     <div className="flex items-center justify-between">

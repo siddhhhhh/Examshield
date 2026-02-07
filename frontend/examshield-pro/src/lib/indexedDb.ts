@@ -39,6 +39,9 @@ export interface ExamState {
   remainingTime: number;
   lastSeenAt: number;
   currentQuestionIndex: number;
+  examId: string;
+  exam?: any; // Store exam object for restoration
+  questions?: any[]; // Store questions array for restoration
 }
 
 // ── Constants ───────────────────────────────────────────────

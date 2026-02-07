@@ -12,10 +12,12 @@ import {
 } from "lucide-react";
 import { useAppSelector } from "@/hooks/useAppDispatch";
 import { useNavigate } from "react-router-dom";
+import { useExamNavigation } from "@/hooks/useExamNavigation";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 
 const StudentExams = () => {
   const navigate = useNavigate();
+  const { navigateToExam } = useExamNavigation();
   const { user } = useAppSelector((s) => s.auth);
   const { exams, examAttempts } = useAppSelector((s) => s.data);
   const [searchQuery, setSearchQuery] = useState("");
@@ -80,7 +82,7 @@ const StudentExams = () => {
               </div>
             </div>
             <Button
-              className="gradient-primary text-primary-foreground border-0 animate-pulse-glow shrink-0"
+              className="gradient-priToExam(inProgressExam.idborder-0 animate-pulse-glow shrink-0"
               onClick={() => navigate(`/exam/${inProgressExam.id}`)}
             >
               <Play className="h-4 w-4 mr-2" /> Resume Now
@@ -162,11 +164,11 @@ const StudentExams = () => {
 
                             <div className="mt-auto pt-2">
                               {exam.status === "in-progress" ? (
-                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigate(`/exam/${exam.id}`)}>
+                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigateToExam(exam.id)}>
                                   <Play className="h-4 w-4 mr-2" /> Resume Exam
                                 </Button>
                               ) : exam.status === "upcoming" ? (
-                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigate(`/exam/${exam.id}`)}>
+                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigateToExam(exam.id)}>
                                   Start Exam <ArrowRight className="h-4 w-4 ml-2" />
                                 </Button>
                               ) : attempt ? (
