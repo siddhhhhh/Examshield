@@ -23,3 +23,6 @@ export const requireRole = (roles) => {
 
 /** Alias for requireRole with array. */
 export const requireRoles = (roles) => requireRole(roles);
+
+// Backwards-compatible middleware: require instructor OR admin
+export const requireInstructorOrAdmin = requireRole(['instructor', 'admin']);

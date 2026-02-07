@@ -74,3 +74,18 @@ export async function setHeartbeat(attemptId) {
     HEARTBEAT_TTL_SEC
   );
 }
+
+/**
+ * Invalidate attempt-related cache keys after submit/auto-submit.
+ * @param {string} attemptId
+ * @param {string} examId
+ * @param {string} studentId
+ */
+export async function invalidateAttemptCaches(attemptId, examId, studentId) {
+  const keys = [
+    cacheKey('attempt_questions', attemptId),
+    cacheKey('attempt_time', attemptId),
+    cacheKey('in_progress_attempt', `${studentId}:${examId}`),
+  ];
+  await cacheDel(...keys);
+}

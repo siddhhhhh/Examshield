@@ -1,7 +1,24 @@
+import crypto from "crypto";
 import prisma from "../db/connection.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { appendAuditLog } from "../services/audit.service.js";
+import { cacheKey, cacheGet, cacheSet, setHeartbeat, invalidateAttemptCaches } from "../utils/cache.js";
+import { checkResumeCount } from "../services/integrity.service.js";
+import {
+  CACHE_IN_PROGRESS_ATTEMPT_TTL,
+  CACHE_ATTEMPT_QUESTIONS_TTL,
+  CACHE_ATTEMPT_TIME_TTL,
+  RESUME_COUNT_VIOLATION_THRESHOLD,
+} from "../constants.js";
+
+function getClientMeta(req) {
+  return {
+    ipAddress: req.ip || req.connection?.remoteAddress || null,
+    userAgent: req.get?.("user-agent") || null,
+  };
+}
 
 /**
  * Same logic as DB is_exam_active: exam exists, published, in window (with grace + accommodation), under maxAttempts.
@@ -14,8 +31,10 @@ async function isExamActive(prisma, examId, studentId) {
   if (!exam) return { active: false, reason: "Exam not found" };
   if (!exam.isPublished) return { active: false, reason: "Exam is not published. PATCH the exam with { \"isPublished\": true } (after attaching questions)." };
 
+  const examStart = new Date(exam.startTime);
+  const examEnd = new Date(exam.endTime);
   const graceMs = (exam.gracePeriodMinutes ?? 0) * 60 * 1000;
-  let effectiveEnd = new Date(exam.endTime.getTime() + graceMs);
+  let effectiveEnd = new Date(examEnd.getTime() + graceMs);
 
   const accommodation = await prisma.accommodationRequest.findFirst({
     where: { examId, studentId, status: "approved" },
@@ -27,8 +46,8 @@ async function isExamActive(prisma, examId, studentId) {
   }
 
   const now = new Date();
-  if (now < exam.startTime) {
-    return { active: false, reason: `Exam opens at ${exam.startTime.toISOString()}. Current time is ${now.toISOString()}. Update exam startTime/endTime if needed.` };
+  if (now < examStart) {
+    return { active: false, reason: `Exam opens at ${examStart.toISOString()}. Current time is ${now.toISOString()}. Update exam startTime/endTime if needed.` };
   }
   if (now > effectiveEnd) {
     return { active: false, reason: `Exam closed at ${effectiveEnd.toISOString()} (endTime + grace + accommodation). Current time is ${now.toISOString()}. Update exam endTime for next time.` };
@@ -47,6 +66,18 @@ async function isExamActive(prisma, examId, studentId) {
   }
 
   return { active: true };
+}
+
+/**
+ * Compute attempt end time in ms (serverStartTime + allocated + extensions + grace).
+ * Single source of truth for "when does this attempt end?" so remaining time and auto-submit match.
+ */
+function getAttemptEndTimeMs(attempt, graceMinutes = 0) {
+  const startMs = attempt.serverStartTime instanceof Date
+    ? attempt.serverStartTime.getTime()
+    : new Date(attempt.serverStartTime).getTime();
+  const totalMinutes = (attempt.allocatedDurationMinutes ?? 0) + (attempt.timeExtensionsMinutes ?? 0) + (graceMinutes ?? 0);
+  return startMs + totalMinutes * 60 * 1000;
 }
 
 /**
@@ -110,10 +141,18 @@ export const startAttempt = asyncHandler(async (req, res) => {
     timeExtensionsMinutes = accommodation.timeExtensionMinutes;
   }
 
+  const serverTime = req.serverTime || new Date();
+
+  const existingCount = await prisma.examAttempt.count({
+    where: { examId, studentId },
+  });
+  const attemptNumber = existingCount + 1;
+
   const attempt = await prisma.examAttempt.create({
     data: {
       examId,
       studentId,
+      attemptNumber,
       status: "in_progress",
       serverStartTime: serverTime,
       allocatedDurationMinutes: exam.durationMinutes,
@@ -188,9 +227,8 @@ export const getInProgressAttempt = asyncHandler(async (req, res) => {
     });
     if (attempt?.status === "in_progress") {
       const serverTime = new Date();
-      const endMs =
-        new Date(attempt.serverStartTime).getTime() +
-        (attempt.allocatedDurationMinutes + attempt.timeExtensionsMinutes) * 60 * 1000;
+      const graceMinutes = attempt.exam?.gracePeriodMinutes ?? 0;
+      const endMs = getAttemptEndTimeMs(attempt, graceMinutes);
       const remainingSeconds = Math.max(0, Math.floor((endMs - serverTime.getTime()) / 1000));
       return res.json(
         new ApiResponse(200, {
@@ -218,9 +256,8 @@ export const getInProgressAttempt = asyncHandler(async (req, res) => {
   await cacheSet(cacheKeyInProgress, { attemptId: attempt.id }, CACHE_IN_PROGRESS_ATTEMPT_TTL);
 
   const serverTime = new Date();
-  const endMs =
-    new Date(attempt.serverStartTime).getTime() +
-    (attempt.allocatedDurationMinutes + attempt.timeExtensionsMinutes) * 60 * 1000;
+  const graceMinutes = attempt.exam?.gracePeriodMinutes ?? 0;
+  const endMs = getAttemptEndTimeMs(attempt, graceMinutes);
   const remainingSeconds = Math.max(0, Math.floor((endMs - serverTime.getTime()) / 1000));
 
   res.json(
@@ -406,8 +443,7 @@ export const getRemainingTime = asyncHandler(async (req, res) => {
 
   const exam = await prisma.exam.findUnique({ where: { id: attempt.examId } });
   const graceMinutes = exam?.gracePeriodMinutes ?? 0;
-  const totalMinutes = attempt.allocatedDurationMinutes + attempt.timeExtensionsMinutes + graceMinutes;
-  const endMs = new Date(attempt.serverStartTime).getTime() + totalMinutes * 60 * 1000;
+  const endMs = getAttemptEndTimeMs(attempt, graceMinutes);
   const now = new Date();
   let remainingSeconds = Math.max(0, Math.floor((endMs - now.getTime()) / 1000));
 
@@ -483,7 +519,8 @@ export const reportConnectionEvent = asyncHandler(async (req, res) => {
     });
     let durationSeconds = null;
     if (last?.disconnectedAt) {
-      durationSeconds = Math.floor((now - last.disconnectedAt) / 1000);
+      const disconnectedAt = last.disconnectedAt instanceof Date ? last.disconnectedAt : new Date(last.disconnectedAt);
+      durationSeconds = Math.floor((now.getTime() - disconnectedAt.getTime()) / 1000);
       await prisma.connectionEvent.update({
         where: { id: last.id },
         data: { reconnectedAt: now, durationSeconds },
@@ -536,12 +573,14 @@ export const verifyAuditChain = asyncHandler(async (req, res) => {
   let prevHash = GENESIS;
   for (let i = 0; i < logs.length; i++) {
     const log = logs[i];
+    const serverTs = log.serverTimestamp instanceof Date ? log.serverTimestamp : new Date(log.serverTimestamp);
+    const clientTs = log.clientTimestamp == null ? null : (log.clientTimestamp instanceof Date ? log.clientTimestamp : new Date(log.clientTimestamp));
     const expected = computeAuditHash(
       prevHash,
       log.eventType,
       log.eventData,
-      log.serverTimestamp,
-      log.clientTimestamp
+      serverTs,
+      clientTs
     );
     if (expected !== log.logHash) {
       return res.json(
