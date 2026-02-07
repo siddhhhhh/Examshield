@@ -1,13 +1,13 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Shield, Eye, EyeOff, ChevronRight, GraduationCap, BookOpen, Award } from "lucide-react";
+import { Shield, Eye, EyeOff, ChevronRight, GraduationCap, BookOpen, Award, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useNavigate } from "react-router-dom";
-import { useAppDispatch } from "@/hooks/useAppDispatch";
-import { login } from "@/store/slices/authSlice";
+import { useAppDispatch, useAppSelector } from "@/hooks/useAppDispatch";
+import { loginThunk } from "@/store/slices/authSlice";
 import { type UserRole, testimonials } from "@/data/mockData";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -30,6 +30,7 @@ const roles: { label: string; value: UserRole; description: string; icon: React.
 const Login = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
+  const { isLoading, error } = useAppSelector((s) => s.auth);
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>("student");
   const [testimonialIndex, setTestimonialIndex] = useState(0);
@@ -51,14 +52,23 @@ const Login = () => {
     return () => clearInterval(interval);
   }, []);
 
-  const onSubmit = (data: LoginForm) => {
-    dispatch(login({ email: data.email, password: data.password, role: selectedRole }));
-    const routes: Record<UserRole, string> = {
-      student: "/student/dashboard",
-      instructor: "/instructor/dashboard",
-      admin: "/admin/dashboard",
-    };
-    navigate(routes[selectedRole]);
+  const onSubmit = async (data: LoginForm) => {
+    const result = await dispatch(
+      loginThunk({
+        email: data.email,
+        password: data.password,
+        role: selectedRole,
+      })
+    );
+    if (loginThunk.fulfilled.match(result)) {
+      const role = result.payload.user.role;
+      const routes: Record<UserRole, string> = {
+        student: "/student/dashboard",
+        instructor: "/instructor/dashboard",
+        admin: "/admin/dashboard",
+      };
+      navigate(routes[role]);
+    }
   };
 
   return (
@@ -178,6 +188,16 @@ const Login = () => {
             ))}
           </motion.div>
 
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm"
+            >
+              {error}
+            </motion.div>
+          )}
+
           {/* Login Form */}
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
             <motion.div variants={slideInRight}>
@@ -252,28 +272,31 @@ const Login = () => {
             <motion.div variants={fadeInUp}>
               <Button
                 type="submit"
+                disabled={isLoading}
                 className="w-full gradient-primary text-primary-foreground border-0 h-11 shadow-lg shadow-primary/20"
                 size="lg"
               >
-                Sign In
-                <ChevronRight className="ml-1 h-4 w-4" />
+                {isLoading ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Signing in...
+                  </>
+                ) : (
+                  <>
+                    Sign In
+                    <ChevronRight className="ml-1 h-4 w-4" />
+                  </>
+                )}
               </Button>
             </motion.div>
           </form>
 
           <motion.p variants={fadeInUp} className="text-center text-sm text-muted-foreground mt-6">
             Don&apos;t have an account?{" "}
-            <button onClick={() => navigate("/register")} className="text-primary hover:underline font-medium">
+            <button type="button" onClick={() => navigate("/register")} className="text-primary hover:underline font-medium">
               Sign up
             </button>
           </motion.p>
-
-          <motion.div variants={fadeInUp} className="mt-8 p-4 rounded-xl bg-muted/50 border border-border">
-            <p className="text-xs text-muted-foreground text-center">
-              <strong>Demo Mode:</strong> Select a role above and enter any
-              email/password (min 6 chars) to explore the dashboard.
-            </p>
-          </motion.div>
         </motion.div>
       </div>
     </div>

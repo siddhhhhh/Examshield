@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
@@ -81,6 +82,19 @@ const registerUser = asyncHandler(async (req, res) => {
 
   const hashedPassword = await bcrypt.hash(password, 10);
 
+  // When role is student, studentId is optional; default to unique id if not provided
+  const studentProfilePayload =
+    role === "student"
+      ? {
+          create: {
+            studentId:
+              studentId && String(studentId).trim()
+                ? String(studentId).trim()
+                : `STU-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+          },
+        }
+      : undefined;
+
   const user = await prisma.user.create({
     data: {
       email,
@@ -88,14 +102,7 @@ const registerUser = asyncHandler(async (req, res) => {
       firstName,
       lastName,
       role,
-      studentProfile:
-        role === "student"
-          ? {
-              create: {
-                studentId,
-              },
-            }
-          : undefined,
+      studentProfile: studentProfilePayload,
     },
     include: { studentProfile: true },
   });
@@ -137,7 +144,7 @@ const registerUser = asyncHandler(async (req, res) => {
 ============================ */
 
 const loginUser = asyncHandler(async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, role: requestedRole } = req.body;
 
   if (!email || !password) {
     throw new ApiError(400, "Email and password are required");
@@ -159,6 +166,16 @@ const loginUser = asyncHandler(async (req, res) => {
 
   if (!isPasswordValid) {
     throw new ApiError(401, "Invalid credentials");
+  }
+
+  // Role-based login: user must sign in with the role they are registered as
+  if (requestedRole && requestedRole !== user.role) {
+    const actualLabel = user.role.charAt(0).toUpperCase() + user.role.slice(1);
+    const requestedLabel = requestedRole.charAt(0).toUpperCase() + requestedRole.slice(1);
+    throw new ApiError(
+      403,
+      `You cannot sign in as ${requestedLabel} here. You are registered as a ${actualLabel}. Please select "${actualLabel}" and sign in again.`
+    );
   }
 
   const { accessToken, refreshToken } =

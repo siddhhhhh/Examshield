@@ -22,9 +22,17 @@ app.use(requestIdMiddleware);
 // Security middleware
 app.use(helmet());
 
-// CORS configuration
+// CORS configuration (with credentials: true, origin cannot be '*')
+const corsOrigin = process.env.CORS_ORIGIN;
+const defaultOrigins = [
+  'http://localhost:5173', 'http://localhost:3000', 'http://localhost:8080',
+  'http://127.0.0.1:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:8080',
+];
+const allowedOrigins = !corsOrigin || corsOrigin === '*'
+  ? defaultOrigins
+  : corsOrigin.split(',').map((o) => o.trim()).filter(Boolean);
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || '*',
+  origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
   credentials: true,
 }));
 
@@ -68,8 +76,7 @@ import accommodationRoutes from './routes/accommodation.routes.js';
 import gradingRoutes from './routes/grading.routes.js';
 import violationRoutes from "./routes/violation.routes.js";
 import geminiRoutes from "./routes/gemini.routes.js";
-
-
+import emailScheduleRoutes from "./routes/emailSchedule.routes.js";
 
 // ---- AI (Gemini) - instructor only ----
 app.use(`${API_PREFIX}/ai`, geminiRoutes);
@@ -91,6 +98,7 @@ app.use(`${API_PREFIX}/question-banks`, questionBankRoutes);
 app.use(`${API_PREFIX}/questions`, questionRoutes);
 app.use(`${API_PREFIX}/exams`, examRoutes);
 app.use(`${API_PREFIX}/accommodations`, accommodationRoutes);
+app.use(`${API_PREFIX}/email-schedules`, emailScheduleRoutes);
 app.use(API_PREFIX, gradingRoutes);
 
 // 404 handler

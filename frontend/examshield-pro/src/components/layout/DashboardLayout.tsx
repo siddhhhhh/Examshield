@@ -3,11 +3,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Shield, Menu, X, LogOut, LayoutDashboard, FileText, Users,
   BarChart3, Settings, BookOpen, Monitor, ClipboardList,
-  Activity, Link2, ChevronRight, FolderOpen, Eye, Bot, WifiOff,
+  Activity, Link2, ChevronRight, FolderOpen, Eye, Bot, WifiOff, Mail,
 } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
-import { logout } from "@/store/slices/authSlice";
+import { logoutThunk } from "@/store/slices/authSlice";
 import { toggleTheme } from "@/store/slices/uiSlice";
 import { type UserRole } from "@/data/mockData";
 import { Sun, Moon } from "lucide-react";
@@ -26,6 +26,7 @@ const navItems: Record<UserRole, NavItem[]> = {
     { label: "Exams", icon: FileText, path: "/instructor/exams" },
     { label: "Question Bank", icon: BookOpen, path: "/instructor/questions" },
     { label: "AI Generator", icon: Bot, path: "/instructor/ai-generator" },
+    { label: "Email Students", icon: Mail, path: "/instructor/email-students" },
     { label: "Monitor", icon: Monitor, path: "/instructor/monitor" },
     { label: "Student Responses", icon: Eye, path: "/instructor/responses" },
     { label: "Course Materials", icon: FolderOpen, path: "/instructor/materials" },
@@ -35,6 +36,7 @@ const navItems: Record<UserRole, NavItem[]> = {
   admin: [
     { label: "Dashboard", icon: LayoutDashboard, path: "/admin/dashboard" },
     { label: "Users", icon: Users, path: "/admin/users" },
+    { label: "Email Students", icon: Mail, path: "/instructor/email-students" },
     { label: "System Health", icon: Activity, path: "/admin/health" },
     { label: "Blockchain", icon: Link2, path: "/admin/blockchain" },
     { label: "Offline Demo", icon: WifiOff, path: "/admin/offline-demo" },
@@ -55,7 +57,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   const items = navItems[role] || navItems.student;
 
   const handleLogout = () => {
-    dispatch(logout());
+    void dispatch(logoutThunk());
     navigate("/login");
   };
 
