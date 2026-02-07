@@ -460,7 +460,7 @@ export async function updateQuestion(
 export async function deleteQuestion(accessToken: string, id: string): Promise<void> {
   return apiDelete(`/questions/${id}`, accessToken);
 }
-/ --- Email schedules (instructor/admin): send to students enrolled in an exam ---
+
 export interface ApiEmailSchedule {
   id: string;
   createdById: string;
