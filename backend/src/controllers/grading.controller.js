@@ -3,6 +3,7 @@ import { ApiResponse } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { logger } from '../utils/logger.js';
+import { generateExamSummary } from '../services/examSummary.service.js';
 
 function toNum(v) {
   if (v == null) return 0;
@@ -56,6 +57,12 @@ export const autoGradeAttempt = asyncHandler(async (req, res) => {
   });
   const requestId = req.id || req.headers['x-request-id'];
   logger.info('Attempt auto-graded', { requestId, attemptId, totalAwarded, maxScore });
+  
+  // Auto-generate exam summary after grading (async, don't wait)
+  generateExamSummary(attempt.examId, attemptId).catch((err) => {
+    logger.error('Failed to generate exam summary', { requestId, examId: attempt.examId, attemptId, error: err.message });
+  });
+  
   res.status(200).json(new ApiResponse(200, { attemptId, score: totalAwarded, maxScore, percentage }, 'Graded'));
 });
 
@@ -100,6 +107,18 @@ export const manualGradeAnswer = asyncHandler(async (req, res) => {
   });
   const requestId = req.id || req.headers['x-request-id'];
   logger.info('Answer manually graded', { requestId, userId: req.user.id, answerId: id });
+  
+  // Auto-generate exam summary after manual grading (async, don't wait)
+  const attempt = await prisma.examAttempt.findUnique({
+    where: { id: attemptId },
+    select: { examId: true },
+  });
+  if (attempt) {
+    generateExamSummary(attempt.examId, attemptId).catch((err) => {
+      logger.error('Failed to generate exam summary', { requestId, examId: attempt.examId, attemptId, error: err.message });
+    });
+  }
+  
   res.status(200).json(new ApiResponse(200, { score, maxScore, percentage }, 'Updated'));
 });
 

@@ -24,6 +24,8 @@ const CourseMaterials = lazy(() => import("./pages/instructor/CourseMaterials"))
 const StudentResponses = lazy(() => import("./pages/instructor/StudentResponses"));
 const AIQuestionGenerator = lazy(() => import("./pages/instructor/AIQuestionGenerator"));
 const OfflineDemo = lazy(() => import("./pages/instructor/OfflineDemo"));
+const InstructorAnalytics = lazy(() => import("./pages/instructor/Analytics"));
+const InstructorAccommodations = lazy(() => import("./pages/instructor/Accommodations"));
 const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
 const AdminUsers = lazy(() => import("./pages/admin/Users"));
 const AdminHealth = lazy(() => import("./pages/admin/Health"));
@@ -82,6 +84,8 @@ const App = () => (
             <Route path="/instructor/materials" element={<ProtectedRoute allowedRoles={["instructor"]}><CourseMaterials /></ProtectedRoute>} />
             <Route path="/instructor/responses" element={<ProtectedRoute allowedRoles={["instructor"]}><StudentResponses /></ProtectedRoute>} />
             <Route path="/instructor/ai-generator" element={<ProtectedRoute allowedRoles={["instructor"]}><AIQuestionGenerator /></ProtectedRoute>} />
+            <Route path="/instructor/analytics" element={<ProtectedRoute allowedRoles={["instructor"]}><InstructorAnalytics /></ProtectedRoute>} />
+            <Route path="/instructor/accommodations" element={<ProtectedRoute allowedRoles={["instructor"]}><InstructorAccommodations /></ProtectedRoute>} />
 
             {/* Admin routes */}
             <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />

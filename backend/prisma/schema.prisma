@@ -151,6 +151,7 @@ model Exam {
   statistics ExamStatistics?
   questionStatistics QuestionStatistics[]
   accommodationRequests AccommodationRequest[]
+  summaries ExamSummary[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -203,6 +204,7 @@ model ExamAttempt {
   syncQueue   SyncQueue[]
   connections ConnectionEvent[]
   violations  IntegrityViolation[]
+  summaries   ExamSummary[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -375,6 +377,36 @@ model AccommodationRequest {
   updatedAt DateTime @updatedAt
 
   @@index([status])
+}
+
+model ExamSummary {
+  id String @id @default(uuid())
+  examId String @unique
+  attemptId String
+
+  completionRate Decimal?
+  averageScore Decimal?
+  medianScore Decimal?
+  passRate Decimal?
+  totalAttempts Int @default(0)
+  completedAttempts Int @default(0)
+  inProgressAttempts Int @default(0)
+  
+  recoveryEvents Int @default(0)
+  syncFailures Int @default(0)
+  integrityViolations Int @default(0)
+  connectionIssues Int @default(0)
+  
+  auditLogSummary Json @default("{}")
+  systemReliabilityMetrics Json @default("{}")
+  
+  generatedAt DateTime @default(now())
+  
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 

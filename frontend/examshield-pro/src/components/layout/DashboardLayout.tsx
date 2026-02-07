@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Shield, Menu, X, LogOut, LayoutDashboard, FileText, Users,
   BarChart3, Settings, BookOpen, Monitor, ClipboardList,
-  Activity, Link2, ChevronRight, FolderOpen, Eye, Bot, WifiOff,
+  Activity, Link2, ChevronRight, FolderOpen, Eye, Bot, WifiOff, Clock,
 } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
@@ -28,6 +28,8 @@ const navItems: Record<UserRole, NavItem[]> = {
     { label: "AI Generator", icon: Bot, path: "/instructor/ai-generator" },
     { label: "Monitor", icon: Monitor, path: "/instructor/monitor" },
     { label: "Student Responses", icon: Eye, path: "/instructor/responses" },
+    { label: "Analytics", icon: BarChart3, path: "/instructor/analytics" },
+    { label: "Accommodations", icon: Clock, path: "/instructor/accommodations" },
     { label: "Course Materials", icon: FolderOpen, path: "/instructor/materials" },
     { label: "Audit Logs", icon: ClipboardList, path: "/instructor/audit" },
     { label: "Settings", icon: Settings, path: "/settings" },
