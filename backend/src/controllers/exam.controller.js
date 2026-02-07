@@ -1,0 +1,244 @@
+import prisma from '../db/connection.js';
+import { ApiResponse } from '../utils/ApiResponse.js';
+import { ApiError } from '../utils/ApiError.js';
+import asyncHandler from '../utils/asyncHandler.js';
+import { logger } from '../utils/logger.js';
+
+const canAccessExam = (exam, userId, role) => {
+  if (role === 'admin') return true;
+  return exam.createdById === userId;
+};
+
+/** GET /api/v1/exams - List exams (creator or admin) */
+export const listExams = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const role = req.user.role;
+  const where = role === 'admin' ? {} : { createdById: userId };
+  const exams = await prisma.exam.findMany({
+    where,
+    orderBy: { createdAt: 'desc' },
+    include: { createdBy: { select: { id: true, firstName: true, lastName: true, email: true } } },
+  });
+  res.status(200).json(new ApiResponse(200, exams, 'Success'));
+});
+
+/** POST /api/v1/exams - Create exam */
+export const createExam = asyncHandler(async (req, res) => {
+  const {
+    title,
+    description,
+    durationMinutes,
+    startTime,
+    endTime,
+    gracePeriodMinutes,
+    randomizeQuestions,
+    randomizeOptions,
+    passingScore,
+    maxAttempts,
+    settings,
+  } = req.body;
+  if (!title || !durationMinutes || !startTime || !endTime) {
+    throw new ApiError(400, 'title, durationMinutes, startTime, endTime are required');
+  }
+  const start = new Date(startTime);
+  const end = new Date(endTime);
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
+    throw new ApiError(400, 'Invalid startTime or endTime');
+  }
+  const exam = await prisma.exam.create({
+    data: {
+      title: String(title).trim(),
+      description: description != null ? String(description).trim() || null : null,
+      createdById: req.user.id,
+      durationMinutes: parseInt(durationMinutes, 10),
+      startTime: start,
+      endTime: end,
+      gracePeriodMinutes: gracePeriodMinutes != null ? parseInt(gracePeriodMinutes, 10) : 5,
+      randomizeQuestions: randomizeQuestions !== false,
+      randomizeOptions: randomizeOptions !== false,
+      passingScore: passingScore != null ? Number(passingScore) : null,
+      maxAttempts: maxAttempts != null ? parseInt(maxAttempts, 10) : 1,
+      settings: settings != null ? settings : {},
+    },
+    include: { createdBy: { select: { id: true, firstName: true, lastName: true } } },
+  });
+  const requestId = req.id || req.headers['x-request-id'];
+  logger.info('Exam created', { requestId, userId: req.user.id, resourceId: exam.id });
+  res.status(201).json(new ApiResponse(201, exam, 'Exam created'));
+});
+
+/** GET /api/v1/exams/:id */
+export const getExam = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const exam = await prisma.exam.findUnique({
+    where: { id },
+    include: { createdBy: { select: { id: true, firstName: true, lastName: true } } },
+  });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (!canAccessExam(exam, req.user.id, req.user.role)) {
+    throw new ApiError(403, 'Forbidden');
+  }
+  res.status(200).json(new ApiResponse(200, exam, 'Success'));
+});
+
+/** PATCH /api/v1/exams/:id - Update exam (incl. isPublished) */
+export const updateExam = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const exam = await prisma.exam.findUnique({ where: { id } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (!canAccessExam(exam, req.user.id, req.user.role)) {
+    throw new ApiError(403, 'Forbidden');
+  }
+  const {
+    title,
+    description,
+    durationMinutes,
+    startTime,
+    endTime,
+    gracePeriodMinutes,
+    isPublished,
+    randomizeQuestions,
+    randomizeOptions,
+    passingScore,
+    maxAttempts,
+    settings,
+  } = req.body;
+  const data = {};
+  if (title !== undefined) data.title = String(title).trim();
+  if (description !== undefined) data.description = description == null ? null : String(description).trim() || null;
+  if (durationMinutes !== undefined) data.durationMinutes = parseInt(durationMinutes, 10);
+  if (startTime !== undefined) data.startTime = new Date(startTime);
+  if (endTime !== undefined) data.endTime = new Date(endTime);
+  if (gracePeriodMinutes !== undefined) data.gracePeriodMinutes = parseInt(gracePeriodMinutes, 10);
+  if (typeof randomizeQuestions === 'boolean') data.randomizeQuestions = randomizeQuestions;
+  if (typeof randomizeOptions === 'boolean') data.randomizeOptions = randomizeOptions;
+  if (passingScore !== undefined) data.passingScore = passingScore == null ? null : Number(passingScore);
+  if (maxAttempts !== undefined) data.maxAttempts = parseInt(maxAttempts, 10);
+  if (settings !== undefined) data.settings = settings;
+  if (typeof isPublished === 'boolean') {
+    if (isPublished) {
+      const count = await prisma.examQuestion.count({ where: { examId: id } });
+      if (count === 0) throw new ApiError(400, 'Cannot publish exam with no questions');
+    }
+    data.isPublished = isPublished;
+  }
+  const updated = await prisma.exam.update({
+    where: { id },
+    data,
+    include: { createdBy: { select: { id: true, firstName: true, lastName: true } } },
+  });
+  const requestId = req.id || req.headers['x-request-id'];
+  logger.info('Exam updated', { requestId, userId: req.user.id, resourceId: id });
+  res.status(200).json(new ApiResponse(200, updated, 'Updated'));
+});
+
+/** DELETE /api/v1/exams/:id */
+export const deleteExam = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const exam = await prisma.exam.findUnique({ where: { id } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (!canAccessExam(exam, req.user.id, req.user.role)) {
+    throw new ApiError(403, 'Forbidden');
+  }
+  await prisma.exam.delete({ where: { id } });
+  const requestId = req.id || req.headers['x-request-id'];
+  logger.info('Exam deleted', { requestId, userId: req.user.id, resourceId: id });
+  res.status(200).json(new ApiResponse(200, null, 'Deleted'));
+});
+
+/** POST /api/v1/exams/:examId/questions - Attach questions (body: array of { questionId, orderIndex, pointsOverride? }) */
+export const attachExamQuestions = asyncHandler(async (req, res) => {
+  const { examId } = req.params;
+  const items = req.body;
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new ApiError(400, 'Body must be an array of { questionId, orderIndex, pointsOverride? }');
+  }
+  const exam = await prisma.exam.findUnique({ where: { id: examId } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (!canAccessExam(exam, req.user.id, req.user.role)) {
+    throw new ApiError(403, 'Forbidden');
+  }
+  const userId = req.user.id;
+  const role = req.user.role;
+  const questionIds = [...new Set(items.map((i) => i.questionId))];
+  const questions = await prisma.questions.findMany({
+    where: { id: { in: questionIds } },
+    include: { questionBank: true },
+  });
+  const bankIds = [...new Set(questions.map((q) => q.questionBank.id))];
+  const banks = await prisma.questionBank.findMany({
+    where: { id: { in: bankIds } },
+  });
+  for (const bank of banks) {
+    if (!(role === 'admin' || bank.createdById === userId)) {
+      throw new ApiError(403, 'Access denied to one or more questions');
+    }
+  }
+  if (questions.length !== questionIds.length) {
+    const foundIds = new Set(questions.map((q) => q.id));
+    const missing = questionIds.filter((id) => !foundIds.has(id));
+    throw new ApiError(400, `Questions not found: ${missing.join(', ')}`);
+  }
+  await prisma.examQuestion.deleteMany({ where: { examId } });
+  const created = await prisma.$transaction(
+    items.map((item, idx) => {
+      const orderIndex = item.orderIndex != null ? item.orderIndex : idx;
+      const pointsOverride = item.pointsOverride != null ? Number(item.pointsOverride) : null;
+      return prisma.examQuestion.create({
+        data: {
+          examId,
+          questionId: item.questionId,
+          orderIndex,
+          pointsOverride,
+        },
+      });
+    })
+  );
+  const requestId = req.id || req.headers['x-request-id'];
+  logger.info('Exam questions attached', { requestId, userId, examId, count: created.length });
+  res.status(201).json(new ApiResponse(201, created, 'Questions attached'));
+});
+
+/** GET /api/v1/exams/:examId/questions - List exam questions (no correctAnswer for students; with for instructors) */
+export const listExamQuestions = asyncHandler(async (req, res) => {
+  const { examId } = req.params;
+  const exam = await prisma.exam.findUnique({ where: { id: examId } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  const isInstructor = ['admin', 'instructor'].includes(req.user.role);
+  const canAccess = canAccessExam(exam, req.user.id, req.user.role);
+  if (!canAccess && req.user.role !== 'student') {
+    throw new ApiError(403, 'Forbidden');
+  }
+  const examQuestions = await prisma.examQuestion.findMany({
+    where: { examId },
+    orderBy: { orderIndex: 'asc' },
+    include: {
+      question: true,
+    },
+  });
+  const list = examQuestions.map((eq) => {
+    const q = eq.question;
+    const questionPayload = q
+      ? {
+          id: q.id,
+          questionBankId: q.questionBankId,
+          questionText: q.questionText,
+          questionType: q.questionType,
+          difficultyLevel: q.difficultyLevel,
+          points: eq.pointsOverride != null ? eq.pointsOverride : q.points,
+          options: q.options,
+          metadata: q.metadata,
+          ...(isInstructor ? { correctAnswer: q.correctAnswer } : {}),
+        }
+      : null;
+    return {
+      id: eq.id,
+      examId: eq.examId,
+      questionId: eq.questionId,
+      orderIndex: eq.orderIndex,
+      pointsOverride: eq.pointsOverride,
+      question: questionPayload,
+    };
+  });
+  res.status(200).json(new ApiResponse(200, list, 'Success'));
+});

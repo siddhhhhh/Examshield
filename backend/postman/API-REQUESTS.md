@@ -113,27 +113,27 @@
 
 ---
 
-## 4. Attempts (`/api/attempts`) – require auth
+## 4. Attempts (`/api/v1/attempts`) – require auth
 
 **Headers for both:** `Authorization: Bearer YOUR_ACCESS_TOKEN`
 
 ### Start attempt
 - **Method:** POST  
-- **URL:** `http://localhost:3000/api/attempts/EXAM_UUID/start`  
+- **URL:** `http://localhost:3000/api/v1/attempts/EXAM_UUID/start`  
 - Replace `EXAM_UUID` with a real exam ID from your database.
 
 ### Submit attempt
 - **Method:** POST  
-- **URL:** `http://localhost:3000/api/attempts/ATTEMPT_UUID/submit`  
+- **URL:** `http://localhost:3000/api/v1/attempts/ATTEMPT_UUID/submit`  
 - Replace `ATTEMPT_UUID` with the attempt ID returned from **Start attempt**.
 
 ---
 
-## 5. Answers (`/api/answers`) – require auth
+## 5. Answers (`/api/v1/answers`) – require auth
 
 ### Save answer
 - **Method:** POST  
-- **URL:** `http://localhost:3000/api/answers`  
+- **URL:** `http://localhost:3000/api/v1/answers`  
 - **Headers:**  
   - `Content-Type: application/json`  
   - `Authorization: Bearer YOUR_ACCESS_TOKEN`  
@@ -151,6 +151,239 @@
 
 ---
 
+## 6. Part 1 – Question banks (`/api/v1/question-banks`) – admin/instructor
+
+**Headers:** `Authorization: Bearer YOUR_ACCESS_TOKEN` (instructor or admin)
+
+### List question banks
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/question-banks`
+
+### Create question bank
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/question-banks`  
+- **Body (raw JSON):**
+```json
+{
+  "name": "Math 101",
+  "description": "Algebra and calculus"
+}
+```
+
+### Get question bank
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/question-banks/QUESTION_BANK_UUID`
+
+### Update question bank
+- **Method:** PATCH  
+- **URL:** `http://localhost:3000/api/v1/question-banks/QUESTION_BANK_UUID`  
+- **Body (raw JSON):**
+```json
+{
+  "name": "Math 101 Updated",
+  "description": "Updated description",
+  "isPublished": true
+}
+```
+
+### Delete question bank
+- **Method:** DELETE  
+- **URL:** `http://localhost:3000/api/v1/question-banks/QUESTION_BANK_UUID`
+
+### List questions in bank
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/question-banks/QUESTION_BANK_UUID/questions?page=1&limit=20&type=multiple_choice&difficulty=1`
+
+---
+
+## 7. Part 1 – Questions (`/api/v1/questions`) – admin/instructor
+
+### List questions
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/questions?questionBankId=QUESTION_BANK_UUID&page=1&limit=20`
+
+### Create question
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/questions`  
+- **Body (raw JSON):**
+```json
+{
+  "questionBankId": "QUESTION_BANK_UUID",
+  "questionText": "What is 2 + 2?",
+  "questionType": "multiple_choice",
+  "difficultyLevel": 1,
+  "points": 2,
+  "options": ["3", "4", "5", "6"],
+  "correctAnswer": "4"
+}
+```
+- **questionType:** `multiple_choice` | `true_false` | `short_answer` | `essay` | `code`
+
+### Get question
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/questions/QUESTION_UUID`
+
+### Update question
+- **Method:** PATCH  
+- **URL:** `http://localhost:3000/api/v1/questions/QUESTION_UUID`  
+- **Body (raw JSON):**
+```json
+{
+  "questionText": "What is 2 + 2? (updated)",
+  "points": 3
+}
+```
+
+### Delete question
+- **Method:** DELETE  
+- **URL:** `http://localhost:3000/api/v1/questions/QUESTION_UUID`
+
+---
+
+## 8. Part 1 – Exams (`/api/v1/exams`) – admin/instructor
+
+### List exams
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams`
+
+### Create exam
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/exams`  
+- **Body (raw JSON):**
+```json
+{
+  "title": "Midterm Exam",
+  "description": "Chapters 1–5",
+  "durationMinutes": 60,
+  "startTime": "2026-03-01T09:00:00.000Z",
+  "endTime": "2026-03-01T17:00:00.000Z",
+  "gracePeriodMinutes": 5,
+  "randomizeQuestions": true,
+  "randomizeOptions": true,
+  "passingScore": 60,
+  "maxAttempts": 2
+}
+```
+
+### Get exam
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID`
+
+### Update exam / Publish
+- **Method:** PATCH  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID`  
+- **Body (raw JSON):**
+```json
+{
+  "title": "Midterm Exam (Updated)",
+  "isPublished": true
+}
+```
+- Publish only after attaching questions.
+
+### Delete exam
+- **Method:** DELETE  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID`
+
+### List exam questions
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/questions`
+
+### Attach questions to exam
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/questions`  
+- **Body (raw JSON):**
+```json
+[
+  { "questionId": "QUESTION_UUID_1", "orderIndex": 0, "pointsOverride": 2 },
+  { "questionId": "QUESTION_UUID_2", "orderIndex": 1 }
+]
+```
+
+---
+
+## 9. Part 1 – Accommodations
+
+**All need:** `Authorization: Bearer YOUR_ACCESS_TOKEN`
+
+### Request accommodation (student)
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/accommodations`  
+- **Body (raw JSON):**
+```json
+{
+  "accommodationType": "extra_time",
+  "timeExtensionMinutes": 30,
+  "specialRequirements": {}
+}
+```
+
+### List my accommodation requests (student)
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/accommodations`
+
+### List accommodations for exam (admin/instructor)
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/accommodations`
+
+### Approve / Deny accommodation (admin/instructor)
+- **Method:** PATCH  
+- **URL:** `http://localhost:3000/api/v1/accommodations/ACCOMMODATION_REQUEST_UUID`  
+- **Body (raw JSON):**
+```json
+{
+  "status": "approved",
+  "notes": "Approved for 30 min extra"
+}
+```
+- **status:** `approved` | `denied`
+
+---
+
+## 10. Part 1 – Grading & results
+
+### Get attempt result
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/attempts/ATTEMPT_UUID/result`  
+- **Headers:** `Authorization: Bearer YOUR_ACCESS_TOKEN`  
+- Owner (student) or instructor/admin.
+
+### Trigger auto-grade (admin/instructor)
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/attempts/ATTEMPT_UUID/grade`  
+- **Headers:** `Authorization: Bearer YOUR_ACCESS_TOKEN`
+
+### Manual grade answer (admin/instructor)
+- **Method:** PATCH  
+- **URL:** `http://localhost:3000/api/v1/answers/ANSWER_UUID`  
+- **Headers:** `Authorization: Bearer YOUR_ACCESS_TOKEN`  
+- **Body (raw JSON):**
+```json
+{
+  "pointsAwarded": 5,
+  "feedback": "Good explanation.",
+  "isCorrect": true
+}
+```
+
+---
+
+## 11. Part 1 – Reporting (admin/instructor)
+
+### Exam statistics
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/statistics`
+
+### Question statistics
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/question-statistics`
+
+### Student score list
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/scores`
+
+---
+
 ## Suggested test order
 
 1. **Health** – GET `/health`  
@@ -161,10 +394,15 @@
 6. **Create user** – POST `/api/v1/users`  
 7. **Get user by ID** – GET `/api/v1/users/<id>`  
 8. **Update user** – PUT `/api/v1/users/<id>`  
-9. **Start attempt** – POST `/api/attempts/<examId>/start` (need a valid exam ID from DB)  
-10. **Save answer** – POST `/api/answers` with valid `attemptId` and `questionId`  
-11. **Submit attempt** – POST `/api/attempts/<attemptId>/submit`  
-12. **Logout** – POST `/api/v1/auth/logout`
+9. **Part 1:** Login as **instructor** → Create question bank → Create questions → Create exam → Attach questions → Publish exam.  
+10. **Part 1:** Login as **student** → Request accommodation → (as instructor) Approve accommodation.  
+11. **Start attempt** – POST `/api/v1/attempts/<examId>/start` (need a valid published exam)  
+12. **Save answer** – POST `/api/v1/answers` with valid `attemptId` and `questionId`  
+13. **Submit attempt** – POST `/api/v1/attempts/<attemptId>/submit`  
+14. **Get attempt result** – GET `/api/v1/attempts/<attemptId>/result`  
+15. (Optional) **Trigger auto-grade** – POST `/api/v1/attempts/<attemptId>/grade` (instructor)  
+16. **Exam statistics / scores** – GET `/api/v1/exams/<examId>/statistics`, `/scores`  
+17. **Logout** – POST `/api/v1/auth/logout`
 
 ---
 
