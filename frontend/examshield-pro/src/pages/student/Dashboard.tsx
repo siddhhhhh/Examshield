@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { useEffect, useMemo, useCallback } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,18 +9,94 @@ import {
   CheckCircle, AlertCircle, Flame, Calendar,
 } from "lucide-react";
 import { AnimatedCounter } from "@/components/shared/AnimatedCounter";
-import { useAppSelector } from "@/hooks/useAppDispatch";
+import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
 import { useExamNavigation } from "@/hooks/useExamNavigation";
-import { motivationalQuotes } from "@/data/mockData";
+import { motivationalQuotes, type Exam, type ExamAttempt } from "@/data/mockData";
 import { useNavigate } from "react-router-dom";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
-import { useMemo } from "react";
+import { setExams, setExamAttempts } from "@/store/slices/dataSlice";
+import * as api from "@/lib/api";
+
+/** Map GET /exams list item (role-aware: student gets available+upcoming+ended) to Exam */
+function listItemToExam(e: api.ListExamItem): Exam {
+  const status =
+    e.inProgressAttemptId
+      ? "in-progress"
+      : e.listType === "ended"
+        ? "archived"
+        : "upcoming";
+  return {
+    id: e.id,
+    title: e.title,
+    description: e.description ?? "",
+    duration: e.durationMinutes,
+    totalQuestions: e.questionCount ?? 0,
+    status,
+    date: e.startTime,
+    instructorId: e.createdById,
+    courseCode: (e.settings as Record<string, unknown>)?.courseCode as string ?? "",
+    startTime: e.startTime,
+    endTime: e.endTime,
+    isPublished: e.isPublished,
+    settings: e.settings,
+  };
+}
+
+function apiAttemptToExamAttempt(
+  a: {
+    id: string;
+    examId: string;
+    status: string;
+    serverStartTime: string;
+    serverSubmitTime: string | null;
+    score: number | null;
+    maxScore: number | null;
+  },
+  studentId: string
+): ExamAttempt {
+  const totalScore = a.maxScore ?? 0;
+  const score = a.score ?? 0;
+  return {
+    id: a.id,
+    examId: a.examId,
+    studentId,
+    score,
+    totalScore,
+    submittedAt: a.serverSubmitTime ?? a.serverStartTime,
+    answers: {},
+  };
+}
 
 const StudentDashboard = () => {
-  const { user } = useAppSelector((s) => s.auth);
+  const dispatch = useAppDispatch();
+  const { user, accessToken } = useAppSelector((s) => s.auth);
   const { exams, examAttempts } = useAppSelector((s) => s.data);
   const navigate = useNavigate();
   const { navigateToExam } = useExamNavigation();
+
+  const fetchStudentData = useCallback(async () => {
+    const token = typeof accessToken === "string" ? accessToken.trim() : "";
+    if (!token) return;
+    try {
+      const [examListFromApi, myAttempts] = await Promise.all([
+        api.listExams(token),
+        api.getMyAttempts(token),
+      ]);
+      const examList: Exam[] = examListFromApi.map(listItemToExam);
+      dispatch(setExams(examList));
+      const studentId = user?.id ?? "";
+      const attempts: ExamAttempt[] = myAttempts
+        .filter((a) => a.status !== "in_progress")
+        .map((a) => apiAttemptToExamAttempt(a, studentId));
+      dispatch(setExamAttempts(attempts));
+    } catch {
+      // Keep existing state on error
+    }
+  }, [accessToken, dispatch, user?.id]);
+
+  useEffect(() => {
+    if (user?.role === "student") void fetchStudentData();
+  }, [user?.role, fetchStudentData]);
 
   const upcomingExams = exams.filter(
     (e) => e.status === "upcoming" || e.status === "in-progress"

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,20 +8,97 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Search, Clock, BookOpen, Calendar, Play, CheckCircle,
-  AlertCircle, ArrowRight, FileText,
+  AlertCircle, ArrowRight, FileText, Loader2,
 } from "lucide-react";
-import { useAppSelector } from "@/hooks/useAppDispatch";
+import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
 import { useNavigate } from "react-router-dom";
 import { useExamNavigation } from "@/hooks/useExamNavigation";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
+import { setExams, setExamAttempts } from "@/store/slices/dataSlice";
+import * as api from "@/lib/api";
+import type { Exam, ExamAttempt } from "@/data/mockData";
+
+/** Map GET /exams list item (role-aware: student gets available+upcoming+ended) to Exam */
+function listItemToExam(e: api.ListExamItem): Exam {
+  const status =
+    e.inProgressAttemptId
+      ? "in-progress"
+      : e.listType === "ended"
+        ? "archived"
+        : "upcoming";
+  return {
+    id: e.id,
+    title: e.title,
+    description: e.description ?? "",
+    duration: e.durationMinutes,
+    totalQuestions: e.questionCount ?? 0,
+    status,
+    date: e.startTime,
+    instructorId: e.createdById,
+    courseCode: (e.settings as Record<string, unknown>)?.courseCode as string ?? "",
+    startTime: e.startTime,
+    endTime: e.endTime,
+    isPublished: e.isPublished,
+    settings: e.settings,
+  };
+}
+
+function apiAttemptToExamAttempt(
+  a: { id: string; examId: string; serverSubmitTime: string | null; serverStartTime: string; score: number | null; maxScore: number | null },
+  studentId: string
+): ExamAttempt {
+  const totalScore = a.maxScore ?? 0;
+  const score = a.score ?? 0;
+  return {
+    id: a.id,
+    examId: a.examId,
+    studentId,
+    score,
+    totalScore,
+    submittedAt: a.serverSubmitTime ?? a.serverStartTime,
+    answers: {},
+  };
+}
 
 const StudentExams = () => {
+  const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const { navigateToExam } = useExamNavigation();
-  const { user } = useAppSelector((s) => s.auth);
+  const { user, accessToken } = useAppSelector((s) => s.auth);
   const { exams, examAttempts } = useAppSelector((s) => s.data);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState("all");
+  const [loading, setLoading] = useState(true);
+
+  const fetchExams = useCallback(async () => {
+    const token = typeof accessToken === "string" ? accessToken.trim() : "";
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const [examListFromApi, myAttempts] = await Promise.all([
+        api.listExams(token),
+        api.getMyAttempts(token),
+      ]);
+      const examList: Exam[] = examListFromApi.map(listItemToExam);
+      dispatch(setExams(examList));
+      const studentId = user?.id ?? "";
+      const attempts: ExamAttempt[] = myAttempts
+        .filter((a) => a.status !== "in_progress")
+        .map((a) => apiAttemptToExamAttempt(a, studentId));
+      dispatch(setExamAttempts(attempts));
+    } catch {
+      // Keep existing state on error
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken, dispatch, user?.id]);
+
+  useEffect(() => {
+    if (user?.role === "student") void fetchExams();
+    else setLoading(false);
+  }, [user?.role, fetchExams]);
 
   const studentAttempts = examAttempts.filter((a) => a.studentId === user?.id);
   const completedExamIds = studentAttempts.map((a) => a.examId);
@@ -82,8 +159,8 @@ const StudentExams = () => {
               </div>
             </div>
             <Button
-              className="gradient-priToExam(inProgressExam.idborder-0 animate-pulse-glow shrink-0"
-              onClick={() => navigate(`/exam/${inProgressExam.id}`)}
+              className="gradient-primary text-primary-foreground border-0 animate-pulse-glow shrink-0"
+              onClick={() => navigateToExam(inProgressExam.id)}
             >
               <Play className="h-4 w-4 mr-2" /> Resume Now
             </Button>
@@ -100,12 +177,25 @@ const StudentExams = () => {
             </TabsList>
 
             <TabsContent value={activeTab} className="mt-6">
-              {filteredExams.length === 0 ? (
+              {loading ? (
+                <Card className="card-premium border-0">
+                  <CardContent className="p-12 flex flex-col items-center justify-center gap-3">
+                    <Loader2 className="h-10 w-10 animate-spin text-muted-foreground" />
+                    <p className="text-sm text-muted-foreground">Loading your exams...</p>
+                  </CardContent>
+                </Card>
+              ) : filteredExams.length === 0 ? (
                 <Card className="card-premium border-0">
                   <CardContent className="p-12 text-center">
                     <FileText className="h-12 w-12 text-muted-foreground/30 mx-auto mb-4" />
-                    <h3 className="font-semibold text-foreground mb-1">No exams found</h3>
-                    <p className="text-sm text-muted-foreground">Try adjusting your search or filter criteria</p>
+                    <h3 className="font-semibold text-foreground mb-1">
+                      {exams.length === 0 ? "No exams available yet" : "No exams found"}
+                    </h3>
+                    <p className="text-sm text-muted-foreground max-w-sm mx-auto">
+                      {exams.length === 0
+                        ? "Exams your instructor publishes will appear here. Available exams are open for taking; upcoming exams are scheduled for later. Ask your instructor to create and publish an exam."
+                        : "Try adjusting your search or filter criteria."}
+                    </p>
                   </CardContent>
                 </Card>
               ) : (

@@ -245,6 +245,190 @@
 ### List exams
 - **Method:** GET  
 - **URL:** `http://localhost:3000/api/v1/exams`
+- **Role-aware:** **Students** get published exams (available + upcoming + ended), with `questionCount`, `listType` (`available` \| `upcoming` \| `ended`), `inProgressAttemptId` / `completedAttempts`. **Instructors/Admins** get exams they created (or all for admin). Requires auth.
+
+**Postman request (copy this):**
+
+| Field | Value |
+|--------|--------|
+| **Method** | `GET` |
+| **URL** | `http://localhost:3000/api/v1/exams` |
+| **Headers** | `Content-Type: application/json` |
+| | `Authorization: Bearer {{accessToken}}` |
+
+1. **Get a token:** Create a **POST** request to `http://localhost:3000/api/v1/auth/login` with body:
+   ```json
+   { "email": "your@email.com", "password": "YourPassword" }
+   ```
+   From the response, copy `data.accessToken`.
+2. **List exams:** Create a **GET** request to `http://localhost:3000/api/v1/exams`. In **Headers**, add:
+   - Key: `Authorization` → Value: `Bearer <paste accessToken here>`
+   - Key: `Content-Type` → Value: `application/json`
+3. Send the request. You should get `200` with `data` as an array (empty `[]` if no exams, or list of exams for your role).
+
+---
+
+**Test: List exams as student (Postman)**
+
+1. **Login as student**  
+   - **Method:** `POST`  
+   - **URL:** `http://localhost:3000/api/v1/auth/login`  
+   - **Headers:** `Content-Type: application/json`  
+   - **Body (raw JSON):**
+   ```json
+   {
+     "email": "student@example.com",
+     "password": "YourStudentPassword"
+   }
+   ```
+   - Copy `data.accessToken` from the response.
+
+2. **List exams (student)**  
+   - **Method:** `GET`  
+   - **URL:** `http://localhost:3000/api/v1/exams`  
+   - **Headers:**
+     - `Content-Type`: `application/json`
+     - `Authorization`: `Bearer <paste student accessToken here>`
+   - Send. Response: `200` with `data` array of published exams. Each item has `listType`: `"available"` (open now), `"upcoming"` (future), or `"ended"` (past).
+
+**Example response (student, with exams):**
+```json
+{
+  "message": "Success",
+  "data": [
+    {
+      "id": "...",
+      "title": "Midterm",
+      "durationMinutes": 60,
+      "startTime": "...",
+      "endTime": "...",
+      "questionCount": 10,
+      "listType": "available",
+      "inProgressAttemptId": null
+    },
+    {
+      "id": "...",
+      "title": "Final",
+      "listType": "upcoming",
+      "questionCount": 20,
+      "completedAttempts": 0
+    },
+    {
+      "id": "...",
+      "title": "Quiz 1",
+      "listType": "ended",
+      "questionCount": 5,
+      "completedAttempts": 1
+    }
+  ],
+  "statusCode": 200,
+  "success": true
+}
+```
+
+**Why `data` is empty:** Students only see **published** exams. You must create an exam as an **instructor** and set `isPublished: true`. Use the steps below.
+
+---
+
+**Seed data: create one exam so students get non-empty `data`**
+
+Do these in order (all with base URL `http://localhost:3000`).
+
+**Step 1 – Register an instructor** (if you don’t have one)
+
+- **Method:** `POST`
+- **URL:** `http://localhost:3000/api/v1/auth/register`
+- **Headers:** `Content-Type: application/json`
+- **Body (raw JSON):**
+```json
+{
+  "firstName": "Instructor",
+  "lastName": "One",
+  "email": "instructor@example.com",
+  "password": "InstructorPass123",
+  "role": "instructor"
+}
+```
+
+**Step 2 – Login as instructor**
+
+- **Method:** `POST`
+- **URL:** `http://localhost:3000/api/v1/auth/login`
+- **Headers:** `Content-Type: application/json`
+- **Body (raw JSON):**
+```json
+{
+  "email": "instructor@example.com",
+  "password": "InstructorPass123"
+}
+```
+- Copy `data.accessToken` from the response → use as **instructor token** below.
+
+**Step 3 – Create an exam** (window that includes “now” so it shows as **available**)
+
+- **Method:** `POST`
+- **URL:** `http://localhost:3000/api/v1/exams`
+- **Headers:** `Content-Type: application/json`, `Authorization: Bearer <instructor token>`
+- **Body (raw JSON):** Use dates so that **startTime ≤ now ≤ endTime** (e.g. started 1 hour ago, ends in 24 hours):
+
+```json
+{
+  "title": "Sample Midterm",
+  "description": "Chapters 1–5",
+  "durationMinutes": 60,
+  "startTime": "2026-02-07T00:00:00.000Z",
+  "endTime": "2026-02-10T23:59:59.000Z",
+  "gracePeriodMinutes": 5,
+  "randomizeQuestions": true,
+  "randomizeOptions": true,
+  "passingScore": 60,
+  "maxAttempts": 2
+}
+```
+
+- **Tip:** For “available” now, set `startTime` to yesterday and `endTime` to tomorrow (ISO 8601). Example for “right now” in your timezone:  
+  - `startTime`: e.g. `2026-02-07T00:00:00.000Z`  
+  - `endTime`: e.g. `2026-02-10T23:59:59.000Z`  
+  Replace with dates that bracket the current time.
+- From the response, copy the exam **id** (e.g. `data.id`) → **EXAM_UUID**.
+
+**Step 4 – Publish the exam** (required for students to see it)
+
+- **Method:** `PATCH`
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID`
+- **Headers:** `Content-Type: application/json`, `Authorization: Bearer <instructor token>`
+- **Body (raw JSON):**
+```json
+{
+  "isPublished": true
+}
+```
+- Replace `EXAM_UUID` with the id from Step 3.
+
+**Step 5 – List exams as student**
+
+- **Method:** `GET`
+- **URL:** `http://localhost:3000/api/v1/exams`
+- **Headers:** `Content-Type: application/json`, `Authorization: Bearer <student accessToken>`
+- Login as a **student** first (register or login), then use that token here.
+
+You should get `200` with `data` containing at least one exam (e.g. `listType: "available"` if now is between that exam’s start and end).
+
+**Optional – Add questions to the exam**
+
+- You need at least one **question bank** and **question** (create as instructor). Then:
+- **Method:** `POST`
+- **URL:** `http://localhost:3000/api/v1/exams/EXAM_UUID/questions`
+- **Headers:** `Content-Type: application/json`, `Authorization: Bearer <instructor token>`
+- **Body (raw JSON):**
+```json
+[
+  { "questionId": "QUESTION_UUID", "orderIndex": 0 }
+]
+```
+- Students can still see the exam with 0 questions; attaching questions is needed to **take** the exam.
+
+---
 
 ### Create exam
 - **Method:** POST  

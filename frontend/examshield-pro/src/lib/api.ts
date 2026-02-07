@@ -56,10 +56,14 @@ export interface AuthResponseData {
   refreshToken: string;
 }
 
-const getAuthHeaders = (accessToken: string): HeadersInit => ({
-  "Content-Type": "application/json",
-  Authorization: `Bearer ${accessToken}`,
-});
+const getAuthHeaders = (accessToken: string | null | undefined): HeadersInit => {
+  const headers: HeadersInit = { "Content-Type": "application/json" };
+  const token = typeof accessToken === "string" ? accessToken.trim() : "";
+  if (token) {
+    (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+};
 
 async function request<T>(
   url: string,
@@ -181,7 +185,15 @@ export function authHeaders(accessToken: string | null): HeadersInit {
 
 const API_V1 = `${API_BASE}/api/v1`;
 
+function requireToken(accessToken: string | null | undefined): asserts accessToken is string {
+  const t = typeof accessToken === "string" ? accessToken.trim() : "";
+  if (!t) {
+    throw new Error("Authentication required. Please sign in again.");
+  }
+}
+
 async function apiGet<T>(path: string, accessToken: string): Promise<T> {
+  requireToken(accessToken);
   const res = await fetch(`${API_V1}${path}`, {
     method: "GET",
     headers: getAuthHeaders(accessToken),
@@ -196,6 +208,7 @@ async function apiGet<T>(path: string, accessToken: string): Promise<T> {
 }
 
 async function apiPost<T>(path: string, accessToken: string, body: unknown): Promise<T> {
+  requireToken(accessToken);
   const res = await fetch(`${API_V1}${path}`, {
     method: "POST",
     headers: getAuthHeaders(accessToken),
@@ -211,6 +224,7 @@ async function apiPost<T>(path: string, accessToken: string, body: unknown): Pro
 }
 
 async function apiPatch<T>(path: string, accessToken: string, body: unknown): Promise<T> {
+  requireToken(accessToken);
   const res = await fetch(`${API_V1}${path}`, {
     method: "PATCH",
     headers: getAuthHeaders(accessToken),
@@ -226,6 +240,7 @@ async function apiPatch<T>(path: string, accessToken: string, body: unknown): Pr
 }
 
 async function apiDelete(path: string, accessToken: string): Promise<void> {
+  requireToken(accessToken);
   const res = await fetch(`${API_V1}${path}`, {
     method: "DELETE",
     headers: getAuthHeaders(accessToken),
@@ -296,8 +311,17 @@ export interface ExamQuestionItem {
   } | null;
 }
 
-export async function listExams(accessToken: string): Promise<ApiExam[]> {
-  return apiGet<ApiExam[]>("/exams", accessToken);
+/** Response item from GET /exams — for students includes listType, questionCount, inProgressAttemptId, completedAttempts */
+export interface ListExamItem extends ApiExam {
+  listType?: "available" | "upcoming" | "ended";
+  questionCount?: number;
+  inProgressAttemptId?: string | null;
+  completedAttempts?: number;
+}
+
+export async function listExams(accessToken: string): Promise<ListExamItem[]> {
+  const list = await apiGet<ListExamItem[]>("/exams", accessToken);
+  return Array.isArray(list) ? list : [];
 }
 
 export async function createExam(accessToken: string, payload: CreateExamPayload): Promise<ApiExam> {
@@ -633,6 +657,179 @@ export async function assignTimeExtension(
   payload: { studentId?: string; studentEmail?: string; timeExtensionMinutes: number; notes?: string }
 ): Promise<AccommodationRequest> {
   return apiPost<AccommodationRequest>(`/exams/${examId}/accommodations/assign`, accessToken, payload);
+}
+
+// --- Attempts API (student exam flow) ---
+export interface ApiAttempt {
+  id: string;
+  examId: string;
+  studentId: string;
+  attemptNumber: number;
+  status: "in_progress" | "submitted" | "auto_submitted" | "graded";
+  serverStartTime: string;
+  serverSubmitTime: string | null;
+  allocatedDurationMinutes: number;
+  timeExtensionsMinutes: number;
+  lastCheckpointTime: string | null;
+  checkpointData: unknown;
+  exam?: ApiExam & { gracePeriodMinutes?: number };
+}
+
+export interface AvailableExam extends ApiExam {
+  questionCount?: number;
+  inProgressAttemptId?: string | null;
+}
+
+export interface UpcomingExam extends ApiExam {
+  questionCount?: number;
+  completedAttempts?: number;
+}
+
+export interface InProgressAttemptResponse {
+  attempt: ApiAttempt;
+  checkpoint: { lastCheckpointTime: string | null; checkpointData: unknown };
+  remainingSeconds: number;
+  serverTime: string;
+}
+
+export interface AttemptQuestionItem {
+  questionId: string;
+  orderIndex: number;
+  pointsOverride: number | null;
+  question: {
+    id: string;
+    questionText: string;
+    questionType: string;
+    difficultyLevel: number | null;
+    points: number;
+    options: unknown;
+    metadata: unknown;
+  };
+}
+
+export async function getAvailableExams(accessToken: string): Promise<AvailableExam[]> {
+  const list = await apiGet<AvailableExam[]>("/attempts/available-exams", accessToken);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function getUpcomingExams(accessToken: string): Promise<UpcomingExam[]> {
+  const list = await apiGet<UpcomingExam[]>("/attempts/upcoming-exams", accessToken);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function getInProgressAttempt(
+  accessToken: string,
+  examId: string
+): Promise<InProgressAttemptResponse | null> {
+  const data = await apiGet<InProgressAttemptResponse | null>(
+    `/attempts/in-progress?examId=${encodeURIComponent(examId)}`,
+    accessToken
+  );
+  return data ?? null;
+}
+
+export async function getServerTime(accessToken: string): Promise<{ serverTime: string }> {
+  return apiGet<{ serverTime: string }>("/attempts/server-time", accessToken);
+}
+
+export async function startAttempt(accessToken: string, examId: string): Promise<ApiAttempt> {
+  return apiPost<ApiAttempt>(`/attempts/${examId}/start`, accessToken, {});
+}
+
+export async function getAttempt(accessToken: string, attemptId: string): Promise<ApiAttempt> {
+  return apiGet<ApiAttempt>(`/attempts/${attemptId}`, accessToken);
+}
+
+export async function submitAttempt(accessToken: string, attemptId: string): Promise<void> {
+  await apiPost(`/attempts/${attemptId}/submit`, accessToken, {});
+}
+
+export async function getAttemptQuestions(
+  accessToken: string,
+  attemptId: string
+): Promise<AttemptQuestionItem[]> {
+  const list = await apiGet<AttemptQuestionItem[]>(`/attempts/${attemptId}/questions`, accessToken);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function getRemainingTime(
+  accessToken: string,
+  attemptId: string
+): Promise<{ remainingSeconds: number; serverTime: string; expiresAt: string }> {
+  return apiGet(`/attempts/${attemptId}/remaining-time`, accessToken);
+}
+
+export async function saveCheckpoint(
+  accessToken: string,
+  attemptId: string,
+  checkpointData: Record<string, unknown>
+): Promise<{ lastCheckpointTime: string }> {
+  return apiPost(`/attempts/${attemptId}/checkpoint`, accessToken, { checkpointData });
+}
+
+export async function reportConnectionEvent(
+  accessToken: string,
+  attemptId: string,
+  eventType: "disconnect" | "reconnect",
+  clientTimestamp?: string
+): Promise<void> {
+  await apiPost(`/attempts/${attemptId}/connection-event`, accessToken, {
+    eventType,
+    clientTimestamp,
+  });
+}
+
+export async function getMyAttempts(
+  accessToken: string
+): Promise<{ id: string; examId: string; examTitle: string | null; status: string; serverStartTime: string; serverSubmitTime: string | null; score: number | null; maxScore: number | null; percentage: number | null }[]> {
+  return apiGet(`/attempts/my-attempts`, accessToken);
+}
+
+export async function getMyAttemptsForExam(
+  accessToken: string,
+  examId: string
+): Promise<{ id: string; attemptNumber: number; status: string; serverStartTime: string; serverSubmitTime: string | null; score: number | null; maxScore: number | null; percentage: number | null }[]> {
+  return apiGet(`/attempts/exam/${examId}/my-attempts`, accessToken);
+}
+
+// --- Answers API (during attempt) ---
+export interface SaveAnswerPayload {
+  questionId: string;
+  version: number;
+  answerText?: string | null;
+  answerData?: unknown;
+  clientTimestamp?: string;
+}
+
+export async function saveAnswer(
+  accessToken: string,
+  attemptId: string,
+  payload: SaveAnswerPayload
+): Promise<unknown> {
+  return apiPost(`/attempts/${attemptId}/answers`, accessToken, payload);
+}
+
+export interface BatchSyncAnswerItem {
+  questionId: string;
+  version: number;
+  answerText?: string | null;
+  answerData?: unknown;
+  clientTimestamp?: string;
+}
+
+export async function batchSyncAnswers(
+  accessToken: string,
+  attemptId: string,
+  answers: BatchSyncAnswerItem[]
+): Promise<{ accepted: { questionId: string; version: number }[]; rejected: unknown[] }> {
+  return apiPost(`/attempts/${attemptId}/answers/batch`, accessToken, { answers });
+}
+
+export async function getAnswersForAttempt(
+  accessToken: string,
+  attemptId: string
+): Promise<{ questionId: string; answerText: string | null; answerData: unknown; version: number }[]> {
+  return apiGet(`/attempts/${attemptId}/answers`, accessToken);
 }
 
 export { API_BASE, AUTH_PREFIX };

@@ -6,13 +6,114 @@ import { logger } from '../utils/logger.js';
 
 const canAccessExam = (exam, userId, role) => {
   if (role === 'admin') return true;
-  return exam.createdById === userId;
+  if (exam.createdById === userId) return true;
+  // Students may read published exams only (e.g. for pre-start / exam info)
+  if (role === 'student' && exam.isPublished) return true;
+  return false;
 };
 
-/** GET /api/v1/exams - List exams (creator or admin) */
+/**
+ * GET /api/v1/exams
+ * - Student: returns published exams they can take (available + upcoming, with questionCount etc.)
+ * - Admin/Instructor: returns exams they created (or all for admin)
+ */
 export const listExams = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const role = req.user.role;
+
+  if (role === 'student') {
+    const now = new Date();
+    const studentId = userId;
+
+    // Available: published, startTime <= now <= endTime, attempt limit not reached
+    const availableRows = await prisma.exam.findMany({
+      where: {
+        isPublished: true,
+        startTime: { lte: now },
+        endTime: { gte: now },
+      },
+      include: {
+        _count: {
+          select: {
+            attempts: {
+              where: {
+                studentId,
+                status: { in: ['submitted', 'auto_submitted', 'graded'] },
+              },
+            },
+            questions: true,
+          },
+        },
+        attempts: {
+          where: { studentId, status: 'in_progress' },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+    const available = availableRows
+      .filter((e) => (e._count?.attempts ?? 0) < (e.maxAttempts ?? 1))
+      .map(({ _count, attempts, ...e }) => ({
+        ...e,
+        questionCount: _count?.questions ?? 0,
+        inProgressAttemptId: attempts?.[0]?.id ?? null,
+        listType: 'available',
+      }));
+
+    // Upcoming: published, startTime > now
+    const upcomingRows = await prisma.exam.findMany({
+      where: {
+        isPublished: true,
+        startTime: { gt: now },
+        endTime: { gte: now },
+      },
+      include: {
+        _count: { select: { questions: true } },
+        attempts: {
+          where: {
+            studentId,
+            status: { in: ['submitted', 'auto_submitted', 'graded'] },
+          },
+          select: { id: true },
+        },
+      },
+    });
+    const upcoming = upcomingRows.map(({ attempts, _count, ...rest }) => ({
+      ...rest,
+      questionCount: _count?.questions ?? 0,
+      completedAttempts: attempts?.length ?? 0,
+      listType: 'upcoming',
+    }));
+
+    // Ended: published, endTime < now (so students see them in "All Exams")
+    const endedRows = await prisma.exam.findMany({
+      where: {
+        isPublished: true,
+        endTime: { lt: now },
+      },
+      include: {
+        _count: { select: { questions: true } },
+        attempts: {
+          where: {
+            studentId,
+            status: { in: ['submitted', 'auto_submitted', 'graded'] },
+          },
+          select: { id: true },
+        },
+      },
+    });
+    const ended = endedRows.map(({ attempts, _count, ...rest }) => ({
+      ...rest,
+      questionCount: _count?.questions ?? 0,
+      completedAttempts: attempts?.length ?? 0,
+      listType: 'ended',
+    }));
+
+    const data = [...available, ...upcoming, ...ended];
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res.status(200).json(new ApiResponse(200, data, 'Success'));
+  }
+
   const where = role === 'admin' ? {} : { createdById: userId };
   const exams = await prisma.exam.findMany({
     where,
@@ -170,8 +271,13 @@ export const attachExamQuestions = asyncHandler(async (req, res) => {
     where: { id: { in: bankIds } },
   });
   for (const bank of banks) {
-    if (!(role === 'admin' || bank.createdById === userId)) {
-      throw new ApiError(403, 'Access denied to one or more questions');
+    const isOwner = bank.createdById === userId;
+    const canUse = role === 'admin' || isOwner || bank.isPublished === true;
+    if (!canUse) {
+      throw new ApiError(
+        403,
+        'Access denied to one or more questions. Use questions from question banks you created, or from published banks.'
+      );
     }
   }
   if (questions.length !== questionIds.length) {
