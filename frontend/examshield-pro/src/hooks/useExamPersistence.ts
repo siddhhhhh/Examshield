@@ -24,6 +24,12 @@ interface UseExamPersistenceOptions {
   remainingTime: number;
   /** Current question index */
   currentQuestionIndex: number;
+  /** Exam ID for validation */
+  examId?: string;
+  /** Exam object to save for restoration */
+  exam?: any;
+  /** Questions array to save for restoration */
+  questions?: any[];
   /** Grace period in seconds (default 30s) */
   gracePeriod?: number;
   /** Callback when restored state is available */
@@ -34,6 +40,9 @@ export function useExamPersistence({
   attemptId,
   remainingTime,
   currentQuestionIndex,
+  examId,
+  exam,
+  questions,
   gracePeriod = 30,
   onRestore,
 }: UseExamPersistenceOptions) {
@@ -47,6 +56,9 @@ export function useExamPersistence({
       remainingTime,
       lastSeenAt: Date.now(),
       currentQuestionIndex,
+      examId: examId || "",
+      exam: exam || undefined,
+      questions: questions || undefined,
     };
     try {
       await saveExamState(state);
@@ -54,7 +66,7 @@ export function useExamPersistence({
     } catch {
       // IndexedDB unavailable
     }
-  }, [attemptId, remainingTime, currentQuestionIndex]);
+  }, [attemptId, remainingTime, currentQuestionIndex, examId, exam, questions]);
 
   // ── Restore state on mount ────────────────────────────────
   useEffect(() => {
@@ -95,7 +107,14 @@ export function useExamPersistence({
     if (now - lastSaveRef.current >= 5000) {
       persistState();
     }
-  }, [remainingTime, persistState]);
+  }, [remainingTime, currentQuestionIndex, persistState]);
+  
+  // ── Save immediately when exam or questions change ──────────
+  useEffect(() => {
+    if (exam && questions && questions.length > 0) {
+      persistState();
+    }
+  }, [exam, questions, persistState]);
 
   // ── Save on visibility change (tab hidden/app background) ─
   useEffect(() => {
