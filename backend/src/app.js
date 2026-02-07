@@ -8,6 +8,7 @@ import { getRedis } from './db/redis.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFoundHandler } from './middlewares/notFoundHandler.js';
 import userRoutes from './routes/userRoutes.js';
+import authRoutes from './routes/auth.routes.js';
 
 // Load environment variables
 dotenv.config();
@@ -51,8 +52,14 @@ app.get('/health', async (req, res) => {
     redis: redisStatus,
   });
 });
+import attemptRoutes from "./routes/attempt.routes.js";
+import answerRoutes from "./routes/answer.routes.js";
+
+app.use("/api/attempts", attemptRoutes);
+app.use("/api/answers", answerRoutes);
 
 // API routes
+app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/users`, userRoutes);
 
 // 404 handler
