@@ -1,24 +1,52 @@
-import express from "express";
-import cors from "cors";
-import cookieParser from "cookie-parser"
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import dotenv from 'dotenv';
+import { API_PREFIX } from './constants.js';
+import { errorHandler } from './middlewares/errorHandler.js';
+import { notFoundHandler } from './middlewares/notFoundHandler.js';
+import userRoutes from './routes/userRoutes.js';
 
-const app=express();
+// Load environment variables
+dotenv.config();
 
+const app = express();
+
+// Security middleware
+app.use(helmet());
+
+// CORS configuration
 app.use(cors({
-    origin:process.env.CORS_ORIGIN,
-    credentials:true
-}))
+  origin: process.env.CORS_ORIGIN || '*',
+  credentials: true,
+}));
 
-app.use(express.json({limit:"16kb"})) 
+// Body parsing middleware
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
-app.use(express.urlencoded({extended:true,limit:"16kb"})) 
+// Logging middleware
+if (process.env.NODE_ENV !== 'production') {
+  app.use(morgan('dev'));
+}
 
-app.use(express.static("public")) 
-app.use(cookieParser())
+// Health check route
+app.get('/health', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+  });
+});
 
-//routes import 
+// API routes
+app.use(`${API_PREFIX}/users`, userRoutes);
 
+// 404 handler
+app.use(notFoundHandler);
 
-//routes declaration
+// Error handler (must be last)
+app.use(errorHandler);
 
 export default app;
