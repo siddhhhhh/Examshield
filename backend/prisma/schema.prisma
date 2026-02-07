@@ -74,6 +74,7 @@ model User {
   reviews        IntegrityViolation[] @relation("Reviewer")
   accommodationRequests AccommodationRequest[]
   accommodationRequestsApproved AccommodationRequest[] @relation("AccommodationApprover")
+  emailSchedules EmailSchedule[]
 
   @@index([role])
 }
@@ -151,11 +152,31 @@ model Exam {
   statistics ExamStatistics?
   questionStatistics QuestionStatistics[]
   accommodationRequests AccommodationRequest[]
+  emailSchedules EmailSchedule[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([startTime])
+}
+
+model EmailSchedule {
+  id              String   @id @default(uuid())
+  createdById     String
+  cronExpression  String   // e.g. "0 9 * * *" = 9:00 AM daily
+  subject         String
+  body            String
+  examId          String?  // if set, send only to students who have this exam; else all students
+  isActive        Boolean  @default(true)
+  lastRunAt       DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  createdBy User  @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  exam      Exam? @relation(fields: [examId], references: [id], onDelete: SetNull)
+
+  @@index([createdById, isActive])
 }
 
 model ExamQuestion {
