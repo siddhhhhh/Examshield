@@ -484,6 +484,180 @@ export async function updateQuestion(
 export async function deleteQuestion(accessToken: string, id: string): Promise<void> {
   return apiDelete(`/questions/${id}`, accessToken);
 }
+/ --- Email schedules (instructor/admin): send to students enrolled in an exam ---
+export interface ApiEmailSchedule {
+  id: string;
+  createdById: string;
+  cronExpression: string;
+  subject: string;
+  body: string;
+  examId: string | null;
+  isActive: boolean;
+  lastRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: { id: string; firstName: string; lastName: string; email: string };
+  exam?: { id: string; title: string } | null;
+}
+
+export interface ListEmailSchedulesResponse {
+  schedules: ApiEmailSchedule[];
+  emailConfigured: boolean;
+}
+
+export async function listEmailSchedules(accessToken: string): Promise<ListEmailSchedulesResponse> {
+  const res = await fetch(`${API_V1}/email-schedules`, {
+    method: "GET",
+    headers: getAuthHeaders(accessToken),
+    credentials: "include",
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (json as { error?: { message?: string }; message?: string })?.error?.message ?? (json as { message?: string })?.message ?? `Request failed (${res.status})`;
+    throw new Error(msg);
+  }
+  const data = (json as ApiResponse<ListEmailSchedulesResponse>).data;
+  return data ?? { schedules: [], emailConfigured: false };
+}
+
+export async function createEmailSchedule(
+  accessToken: string,
+  payload: { cronExpression: string; subject: string; body: string; examId: string }
+): Promise<ApiEmailSchedule> {
+  return apiPost<ApiEmailSchedule>("/email-schedules", accessToken, payload);
+}
+
+export async function getEmailSchedule(accessToken: string, id: string): Promise<ApiEmailSchedule> {
+  return apiGet<ApiEmailSchedule>(`/email-schedules/${id}`, accessToken);
+}
+
+export async function updateEmailSchedule(
+  accessToken: string,
+  id: string,
+  payload: { cronExpression?: string; subject?: string; body?: string; examId?: string | null; isActive?: boolean }
+): Promise<ApiEmailSchedule> {
+  return apiPatch<ApiEmailSchedule>(`/email-schedules/${id}`, accessToken, payload);
+}
+
+export async function deleteEmailSchedule(accessToken: string, id: string): Promise<void> {
+  return apiDelete(`/email-schedules/${id}`, accessToken);
+}
+
+export async function runEmailScheduleNow(accessToken: string, id: string): Promise<void> {
+  await apiPost(`/email-schedules/${id}/run-now`, accessToken, {});
+}
+
+// --- Analytics & Reporting API ---
+export interface ExamAnalytics {
+  overview: {
+    totalAttempts: number;
+    completedAttempts: number;
+    inProgressAttempts: number;
+    notStartedAttempts: number;
+    completionRate: number;
+  };
+  scores: {
+    averageScore: number | null;
+    medianScore: number | null;
+    minScore: number | null;
+    maxScore: number | null;
+    passRate: number | null;
+    passingScore: number | null;
+  };
+  systemReliability: {
+    syncFailures: number;
+    recoveryEvents: number;
+    integrityViolations: number;
+    connectionIssues: number;
+    syncSuccessRate: number;
+  };
+  studentPerformance: Array<{
+    attemptId: string;
+    studentId: string;
+    student: { id: string; firstName: string; lastName: string; email: string };
+    status: string;
+    score: number;
+    maxScore: number;
+    percentage: number;
+    submittedAt: string | null;
+    hasViolations: boolean;
+    violationCount: number;
+    syncFailureCount: number;
+  }>;
+}
+
+export interface ExamSummary {
+  id: string;
+  examId: string;
+  attemptId: string;
+  completionRate: number | null;
+  averageScore: number | null;
+  medianScore: number | null;
+  passRate: number | null;
+  totalAttempts: number;
+  completedAttempts: number;
+  inProgressAttempts: number;
+  recoveryEvents: number;
+  syncFailures: number;
+  integrityViolations: number;
+  connectionIssues: number;
+  auditLogSummary: {
+    totalEvents: number;
+    eventTypes: Record<string, number>;
+    averageEventsPerAttempt: number;
+  };
+  systemReliabilityMetrics: {
+    syncSuccessRate: number;
+    averageRecoveryEventsPerAttempt: number;
+    integrityViolationRate: number;
+    connectionStabilityRate: number;
+  };
+  generatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function getExamAnalytics(accessToken: string, examId: string): Promise<ExamAnalytics> {
+  return apiGet<ExamAnalytics>(`/exams/${examId}/analytics`, accessToken);
+}
+
+export async function getExamSummary(accessToken: string, examId: string): Promise<ExamSummary> {
+  return apiGet<ExamSummary>(`/exams/${examId}/summary`, accessToken);
+}
+
+export async function generateExamSummary(accessToken: string, examId: string, attemptId?: string): Promise<ExamSummary> {
+  return apiPost<ExamSummary>(`/exams/${examId}/summary/generate`, accessToken, { attemptId });
+}
+
+// --- Accommodation API ---
+export interface AccommodationRequest {
+  id: string;
+  studentId: string;
+  examId: string;
+  accommodationType: string;
+  timeExtensionMinutes: number;
+  specialRequirements: Record<string, unknown>;
+  status: "pending" | "approved" | "denied";
+  approvedById: string | null;
+  approvedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  student?: { id: string; firstName: string; lastName: string; email: string };
+  exam?: { id: string; title: string };
+}
+
+export async function listExamAccommodations(accessToken: string, examId: string): Promise<AccommodationRequest[]> {
+  return apiGet<AccommodationRequest[]>(`/exams/${examId}/accommodations`, accessToken);
+}
+
+export async function assignTimeExtension(
+  accessToken: string,
+  examId: string,
+  payload: { studentId?: string; studentEmail?: string; timeExtensionMinutes: number; notes?: string }
+): Promise<AccommodationRequest> {
+  return apiPost<AccommodationRequest>(`/exams/${examId}/accommodations/assign`, accessToken, payload);
+}
 
 // --- Attempts API (student exam flow) ---
 export interface ApiAttempt {
@@ -659,3 +833,4 @@ export async function getAnswersForAttempt(
 }
 
 export { API_BASE, AUTH_PREFIX };
+

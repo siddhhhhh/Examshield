@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Shield, Menu, X, LogOut, LayoutDashboard, FileText, Users,
   BarChart3, Settings, BookOpen, Monitor, ClipboardList,
-  Activity, Link2, ChevronRight, FolderOpen, Eye, Bot, WifiOff,
+  Activity, Link2, ChevronRight, FolderOpen, Eye, Bot, WifiOff,Mail,Clock,
 } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
@@ -26,8 +26,11 @@ const navItems: Record<UserRole, NavItem[]> = {
     { label: "Exams", icon: FileText, path: "/instructor/exams" },
     { label: "Question Bank", icon: BookOpen, path: "/instructor/questions" },
     { label: "AI Generator", icon: Bot, path: "/instructor/ai-generator" },
+    { label: "Email Students", icon: Mail, path: "/instructor/email-students" },
     { label: "Monitor", icon: Monitor, path: "/instructor/monitor" },
     { label: "Student Responses", icon: Eye, path: "/instructor/responses" },
+    { label: "Analytics", icon: BarChart3, path: "/instructor/analytics" },
+    { label: "Accommodations", icon: Clock, path: "/instructor/accommodations" },
     { label: "Course Materials", icon: FolderOpen, path: "/instructor/materials" },
     { label: "Audit Logs", icon: ClipboardList, path: "/instructor/audit" },
     { label: "Settings", icon: Settings, path: "/settings" },
@@ -35,6 +38,7 @@ const navItems: Record<UserRole, NavItem[]> = {
   admin: [
     { label: "Dashboard", icon: LayoutDashboard, path: "/admin/dashboard" },
     { label: "Users", icon: Users, path: "/admin/users" },
+    { label: "Email Students", icon: Mail, path: "/instructor/email-students" },
     { label: "System Health", icon: Activity, path: "/admin/health" },
     { label: "Blockchain", icon: Link2, path: "/admin/blockchain" },
     { label: "Offline Demo", icon: WifiOff, path: "/admin/offline-demo" },

@@ -11,6 +11,14 @@ interface ExamState {
   examStatus: "idle" | "in-progress" | "submitted";
   saveStatus: "saved" | "saving" | "offline";
   direction: 1 | -1;
+  fullscreenState: {
+    isActive: boolean;
+    exitAttempts: number;
+    warningShown: boolean;
+    lastExitTimestamp: string | null;
+    confirmationShown: boolean;
+    required: boolean;
+  };
 }
 
 const initialState: ExamState = {
@@ -23,6 +31,14 @@ const initialState: ExamState = {
   examStatus: "idle",
   saveStatus: "saved",
   direction: 1,
+  fullscreenState: {
+    isActive: false,
+    exitAttempts: 0,
+    warningShown: false,
+    lastExitTimestamp: null,
+    confirmationShown: false,
+    required: true,
+  },
 };
 
 const examSlice = createSlice({
@@ -84,7 +100,6 @@ const examSlice = createSlice({
         state.timeRemaining -= 1;
       }
     },
-    /** Restore timer and question index from IndexedDB after crash/refresh */
     restoreState(
       state,
       action: PayloadAction<{ remainingTime: number; currentQuestionIndex: number }>
@@ -92,7 +107,6 @@ const examSlice = createSlice({
       state.timeRemaining = action.payload.remainingTime;
       state.currentQuestionIndex = action.payload.currentQuestionIndex;
     },
-    /** Manually set remaining time (for persistence restoration) */
     setTimeRemaining(state, action: PayloadAction<number>) {
       state.timeRemaining = action.payload;
     },
@@ -101,6 +115,29 @@ const examSlice = createSlice({
     },
     resetExam() {
       return initialState;
+    },
+    setFullscreenActive(state, action: PayloadAction<boolean>) {
+      state.fullscreenState.isActive = action.payload;
+    },
+    incrementFullscreenExitAttempts(state) {
+      state.fullscreenState.exitAttempts += 1;
+      state.fullscreenState.lastExitTimestamp = new Date().toISOString();
+    },
+    setFullscreenWarningShown(state, action: PayloadAction<boolean>) {
+      state.fullscreenState.warningShown = action.payload;
+    },
+    setFullscreenConfirmationShown(state, action: PayloadAction<boolean>) {
+      state.fullscreenState.confirmationShown = action.payload;
+    },
+    resetFullscreenState(state) {
+      state.fullscreenState = {
+        isActive: false,
+        exitAttempts: 0,
+        warningShown: false,
+        lastExitTimestamp: null,
+        confirmationShown: false,
+        required: true,
+      };
     },
   },
 });
@@ -118,5 +155,10 @@ export const {
   setTimeRemaining,
   submitExam,
   resetExam,
+  setFullscreenActive,
+  incrementFullscreenExitAttempts,
+  setFullscreenWarningShown,
+  setFullscreenConfirmationShown,
+  resetFullscreenState,
 } = examSlice.actions;
 export default examSlice.reducer;

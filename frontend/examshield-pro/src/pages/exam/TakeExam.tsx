@@ -4,14 +4,16 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/hooks/useAppDispatch";
 import {
   startExam, selectAnswer, setSaveStatus, toggleFlag,
-  goToQuestion, nextQuestion, prevQuestion, tick, submitExam, restoreState,
+  goToQuestion, nextQuestion, prevQuestion, tick, submitExam, restoreState, resetExam,
+  setFullscreenConfirmationShown, resetFullscreenState,
 } from "@/store/slices/examSlice";
-import { addExamAttempt, addAuditEvent } from "@/store/slices/dataSlice";
+import { addExamAttempt, addAuditEvent, addIntegrityAlert } from "@/store/slices/dataSlice";
 import { clearVerification } from "@/store/slices/verificationSlice";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { useExamPersistence } from "@/hooks/useExamPersistence";
 import { useExamProctor } from "@/hooks/useExamProctor";
 import { useMediaProctor } from "@/hooks/useMediaProctor";
+import { useFullscreenLockdown } from "@/hooks/useFullscreenLockdown";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -22,6 +24,12 @@ import {
 } from "lucide-react";
 import { questionSlide } from "@/lib/animations";
 import { seededShuffle, autoGradeAttempt, generateEventHash } from "@/lib/examUtils";
+import { FullscreenConfirmModal } from "@/components/shared/FullscreenConfirmModal";
+import { FullscreenExitWarningModal } from "@/components/shared/FullscreenExitWarningModal";
+import { FullscreenStatusIndicator } from "@/components/shared/FullscreenStatusIndicator";
+import { exitFullscreen } from "@/utils/fullscreenUtils";
+import { useToast } from "@/hooks/use-toast";
+
 import * as attemptsApi from "@/lib/api";
 import type { Exam, Question } from "@/data/mockData";
 
@@ -74,18 +82,22 @@ const TakeExam = () => {
   const dispatch = useAppDispatch();
   const {
     currentExam, questions, currentQuestionIndex, answers,
-    flaggedQuestions, timeRemaining, examStatus, direction,
+    flaggedQuestions, timeRemaining, examStatus, direction, fullscreenState,
   } = useAppSelector((s) => s.exam);
   const { user, accessToken } = useAppSelector((s) => s.auth);
   const allExams = useAppSelector((s) => s.data.exams);
   const allQuestions = useAppSelector((s) => s.data.questions);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [wasRestored, setWasRestored] = useState(false);
-  const [proctoringReady, setProctoringReady] = useState(false);
+  const [proctoringReady, setProctoringReady] = useState(false); // Fullscreen states
+  const [showFullscreenConfirm, setShowFullscreenConfirm] = useState(false);
+  const [showFullscreenWarning, setShowFullscreenWarning] = useState(false);
+  const [fullscreenReady, setFullscreenReady] = useState(false);
   const [preStartExam, setPreStartExam] = useState<Exam | null>(null);
   const [apiInitError, setApiInitError] = useState<string | null>(null);
   const [startingAttempt, setStartingAttempt] = useState(false);
   const hasInitialized = useRef(false);
+  const { toast } = useToast();
   const answerVersionRef = useRef<Record<string, number>>({});
   const [backendAttemptId, setBackendAttemptId] = useState<string | null>(null);
 
@@ -97,7 +109,7 @@ const TakeExam = () => {
   useExamProctor({
     attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
-    enabled: proctoringReady && examStatus === "in-progress",
+    enabled: proctoringReady && fullscreenReady && examStatus === "in-progress",
   });
 
   // ── Audio/Video proctoring ────────────────────────────────
@@ -111,7 +123,53 @@ const TakeExam = () => {
   } = useMediaProctor({
     attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
-    enabled: proctoringReady && examStatus === "in-progress",
+    enabled: proctoringReady && fullscreenReady && examStatus === "in-progress",
+  });
+
+  // ── Fullscreen monitoring and enforcement ─────────────────
+  const {
+    isFullscreen: isFullscreenActive,
+    exitAttempts,
+    warningShown,
+    isMobile,
+    logFullscreenEvent,
+  } = useFullscreenLockdown({
+    attemptId,
+    studentId: user?.id || "anonymous",
+    enabled: fullscreenReady && examStatus === "in-progress",
+    onWarningRequired: () => {
+      setShowFullscreenWarning(true);
+    },
+    onAutoSubmitRequired: async () => {
+      toast({
+        title: "Exam Terminated",
+        description: "Your exam has been terminated due to multiple fullscreen exit attempts.",
+        variant: "destructive",
+      });
+      
+      // Auto-submit the exam
+      await handleAutoSubmit("fullscreen-violation");
+      
+      // Exit fullscreen
+      try {
+        await exitFullscreen();
+      } catch (err) {
+        console.error("Failed to exit fullscreen:", err);
+      }
+      
+      // Navigate to dashboard with error message
+      setTimeout(() => {
+        navigate("/student/dashboard", {
+          state: {
+            message: "Exam terminated: Fullscreen mode violation",
+            type: "error",
+          },
+        });
+      }, 2000);
+    },
+    onFullscreenChange: (isActive) => {
+      console.log("Fullscreen status changed:", isActive);
+    },
   });
 
   // ── Offline-first sync hook ───────────────────────────────
@@ -227,13 +285,18 @@ const TakeExam = () => {
     }, [dispatch, examStatus]),
   });
 
-  // CLEAR verification AFTER proctoring is ready and exam starts
-  // This ensures the student must verify ID again for next exam attempt
+  // Auto-start exam immediately when camera/mic permissions are granted AND fullscreen is ready
+  // Show fullscreen confirmation modal after permissions granted
   useEffect(() => {
-    if (examStatus === "in-progress" && proctoringReady) {
-      dispatch(clearVerification());
+    if (permissionStatus === "granted" && !proctoringReady && !fullscreenState.confirmationShown) {
+      setProctoringReady(true);
+      // Show fullscreen confirmation modal
+      setShowFullscreenConfirm(true);
+      dispatch(setFullscreenConfirmationShown(true));
+      // Scroll to top for smooth transition
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [examStatus, proctoringReady, dispatch]);
+  }, [permissionStatus, proctoringReady, fullscreenState.confirmationShown, dispatch]);
 
   // Mark as initialized after exam starts
   useEffect(() => {
@@ -269,13 +332,15 @@ const TakeExam = () => {
     }
   }, [isOnline, pendingSync, dispatch]);
 
-  // Redirect on submit + stop media
+  // Redirect on submit + stop media + clear verification
   useEffect(() => {
     if (examStatus === "submitted") {
       stopMedia();
+      // Clear verification after exam is submitted (requires new verification for next attempt)
+      dispatch(clearVerification());
       navigate(`/exam/${id}/complete`);
     }
-  }, [examStatus, navigate, id, stopMedia]);
+  }, [examStatus, navigate, id, stopMedia, dispatch]);
 
   // Keyboard shortcuts
   const handleKeyDown = useCallback(
@@ -295,6 +360,17 @@ const TakeExam = () => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
+
+  // Clear verification on unmount (when navigating away from exam)
+  // This ensures fresh verification required for next exam attempt  
+  useEffect(() => {
+    return () => {
+      // Only clear if exam was started but not submitted
+      if (examStatus === "in-progress") {
+        dispatch(clearVerification());
+      }
+    };
+  }, [examStatus, dispatch]);
 
   // ── Pre-exam permission gate ──────────────────────────────
   if (!proctoringReady && currentExam && questions.length > 0) {
@@ -387,13 +463,7 @@ const TakeExam = () => {
 
             {permissionStatus === "pending" && (
               <Button
-                onClick={async () => {
-                  const granted = await requestPermission();
-                  if (granted) {
-                    // Auto-start exam immediately after permissions granted
-                    setProctoringReady(true);
-                  }
-                }}
+                onClick={() => requestPermission()}
                 className="w-full gradient-primary text-primary-foreground border-0 h-11"
               >
                 <Camera className="h-4 w-4 mr-2" />
@@ -411,13 +481,7 @@ const TakeExam = () => {
             {permissionStatus === "denied" && (
               <div className="space-y-3">
                 <Button
-                  onClick={async () => {
-                    const granted = await requestPermission();
-                    if (granted) {
-                      // Auto-start exam immediately after permissions granted
-                      setProctoringReady(true);
-                    }
-                  }}
+                  onClick={() => requestPermission()}
                   variant="outline"
                   className="w-full h-11"
                 >
@@ -619,6 +683,134 @@ const TakeExam = () => {
     dispatch(submitExam());
   };
 
+  // Handle auto-submit due to fullscreen violation
+  const handleAutoSubmit = async (reason: "fullscreen-violation") => {
+    if (currentExam && user) {
+      const { autoScore, totalPoints, hasManualQuestions } = autoGradeAttempt(questions, answers);
+
+      const submissionAttemptId = crypto.randomUUID();
+      const now = new Date().toISOString();
+
+      dispatch(addExamAttempt({
+        id: submissionAttemptId,
+        examId: currentExam.id,
+        studentId: user.id,
+        score: autoScore,
+        totalScore: totalPoints,
+        submittedAt: now,
+        answers,
+        blockchainHash: `0x${Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
+        txHash: `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
+        gradingStatus: hasManualQuestions ? "pending-review" : "auto-graded",
+      }));
+
+      // Log auto-submit audit event
+      dispatch(addAuditEvent({
+        id: crypto.randomUUID(),
+        attemptId: submissionAttemptId,
+        studentId: user.id,
+        type: "exam-terminated-fullscreen",
+        timestamp: now,
+        details: `Exam auto-submitted due to ${reason}. ${Object.keys(answers).length}/${questions.length} questions answered. Score: ${autoScore}/${totalPoints}. Reason: Multiple fullscreen exit attempts (${fullscreenState.exitAttempts} violations).`,
+        hash: generateEventHash(`auto-submit-${reason}-${submissionAttemptId}-${now}`),
+      }));
+      
+      // Create CRITICAL integrity alert for instructor notification
+      dispatch(addIntegrityAlert({
+        id: crypto.randomUUID(),
+        studentName: user.name,
+        examTitle: currentExam.title,
+        message: `🚨 CRITICAL: ${user.name}'s exam "${currentExam.title}" was automatically terminated due to multiple fullscreen exit attempts. Exam has been auto-submitted.`,
+        severity: "critical",
+        timestamp: now,
+      }));
+
+      // Clear persisted exam state
+      clearExamPersistence();
+    }
+
+    dispatch(submitExam());
+  };
+
+  // Fullscreen modal handlers
+  const handleFullscreenConfirm = () => {
+    // Log fullscreen request
+    logFullscreenEvent(
+      "fullscreen-requested",
+      `Student clicked 'Enter Fullscreen & Start Exam' for ${currentExam?.title || 'exam'}`
+    );
+  };
+
+  const handleFullscreenEntered = () => {
+    setShowFullscreenConfirm(false);
+    setFullscreenReady(true);
+    
+    // Log fullscreen entered event
+    logFullscreenEvent(
+      "fullscreen-entered",
+      `Student successfully entered fullscreen mode and exam timer started for ${currentExam?.title || 'exam'}`
+    );
+    
+    toast({
+      title: "Fullscreen Active",
+      description: "Exam has started. Stay in fullscreen mode throughout the exam.",
+    });
+  };
+
+  const handleFullscreenError = (error: string) => {
+    console.error("Fullscreen error:", error);
+    toast({
+      title: "Fullscreen Required",
+      description: error,
+      variant: "destructive",
+    });
+  };
+
+  const handleFullscreenCancel = () => {
+    // User cancelled fullscreen - redirect to dashboard
+    setShowFullscreenConfirm(false);
+    dispatch(resetExam());
+    dispatch(resetFullscreenState());
+    navigate("/student/dashboard", {
+      state: {
+        message: "Exam cancelled: Fullscreen is required to take this exam.",
+        type: "info",
+      },
+    });
+  };
+
+  const handleReturnToFullscreen = () => {
+    setShowFullscreenWarning(false);
+    
+    // Log warning acknowledgment
+    logFullscreenEvent(
+      "fullscreen-warning-shown",
+      `Student acknowledged fullscreen exit warning and returned to fullscreen. Warning count: ${fullscreenState.exitAttempts}. Next exit will terminate exam.`
+    );
+    
+    // Create integrity alert for instructor notification
+    if (currentExam && user) {
+      dispatch(addIntegrityAlert({
+        id: crypto.randomUUID(),
+        studentName: user.name,
+        examTitle: currentExam.title,
+        message: `${user.name} exited fullscreen during ${currentExam.title}. Warning issued (${fullscreenState.exitAttempts}/1).`,
+        severity: "warning",
+        timestamp: new Date().toISOString(),
+      }));
+    }
+    
+    toast({
+      title: "Warning Acknowledged",
+      description: "You have returned to fullscreen. Any additional exits will terminate your exam.",
+      variant: "default",
+    });
+  };
+
+  const handleWarningCountdownComplete = () => {
+    console.log("Warning countdown complete - forcing fullscreen re-entry");
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       {/* ── Session Restored Banner ───────────────────────── */}
@@ -707,6 +899,14 @@ const TakeExam = () => {
             <p className="text-[10px] text-muted-foreground mt-1">
               {isOnline ? "Timer synced" : "Timer continues offline"}
             </p>
+            
+            {/* Fullscreen status indicator */}
+            <div className="mt-3">
+              <FullscreenStatusIndicator
+                isActive={isFullscreenActive}
+                exitAttempts={exitAttempts}
+              />
+            </div>
           </div>
 
           {/* Webcam Preview */}
@@ -1108,7 +1308,14 @@ const TakeExam = () => {
                   </Button>
                   <Button
                     className="flex-1 gradient-primary text-primary-foreground border-0"
-                    onClick={handleSubmit}
+                    onClick={() => {
+                      setShowSubmitConfirm(false);
+                      handleSubmit();
+                      stopMedia();
+                      dispatch(clearVerification());
+                      // Navigate to exam complete page immediately after submission
+                      setTimeout(() => navigate(`/exam/${id}/complete`), 500);
+                    }}
                     disabled={!isOnline}
                   >
                     Submit Now
@@ -1119,6 +1326,24 @@ const TakeExam = () => {
           </>
         )}
       </AnimatePresence>
+      
+      {/* ── Fullscreen Confirmation Modal ─────────────── */}
+      <FullscreenConfirmModal
+        isOpen={showFullscreenConfirm}
+        examTitle={currentExam?.title || "Exam"}
+        onConfirm={handleFullscreenConfirm}
+        onCancel={handleFullscreenCancel}
+        onFullscreenEntered={handleFullscreenEntered}
+        onFullscreenError={handleFullscreenError}
+      />
+      
+      {/* ── Fullscreen Exit Warning Modal ────────────── */}
+      <FullscreenExitWarningModal
+        isOpen={showFullscreenWarning}
+        onReturnToFullscreen={handleReturnToFullscreen}
+        onCountdownComplete={handleWarningCountdownComplete}
+        countdownDuration={10}
+      />
     </div>
   );
 };

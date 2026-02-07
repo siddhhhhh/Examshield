@@ -568,6 +568,57 @@ You should get `200` with `data` containing at least one exam (e.g. `listType: "
 
 ---
 
+## 12. Automatic emails – `/api/v1/email-schedules` (instructor/admin)
+
+Instructors can create **scheduled emails** sent to all students (or only students of a specific exam) using **node-cron**. Configure SMTP in `.env` (see below).
+
+**Headers:** `Authorization: Bearer YOUR_ACCESS_TOKEN` (instructor or admin)
+
+### List schedules
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/email-schedules`  
+- Instructors see their own schedules; admins see all.
+
+### Create schedule
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/email-schedules`  
+- **Body (raw JSON):**
+```json
+{
+  "cronExpression": "0 9 * * *",
+  "subject": "Daily reminder",
+  "body": "Hello! This is your daily reminder to check the exam portal.",
+  "examId": null
+}
+```
+- **cronExpression:** 5 fields = minute, hour, day-of-month, month, day-of-week. Example: `"0 9 * * *"` = 9:00 AM every day.  
+- **examId:** optional; if set, only students who have an attempt for this exam receive the email; if null, **all students** receive it.
+
+### Get one schedule
+- **Method:** GET  
+- **URL:** `http://localhost:3000/api/v1/email-schedules/SCHEDULE_UUID`
+
+### Update schedule
+- **Method:** PATCH  
+- **URL:** `http://localhost:3000/api/v1/email-schedules/SCHEDULE_UUID`  
+- **Body:** any of `cronExpression`, `subject`, `body`, `examId`, `isActive`.
+
+### Delete schedule
+- **Method:** DELETE  
+- **URL:** `http://localhost:3000/api/v1/email-schedules/SCHEDULE_UUID`
+
+### Run now (send immediately)
+- **Method:** POST  
+- **URL:** `http://localhost:3000/api/v1/email-schedules/SCHEDULE_UUID/run-now`  
+- Sends the schedule’s email to all target students once, without waiting for the cron time.
+
+**SMTP (optional):** Set in `.env` for emails to be sent; if not set, schedules run but no mail is sent:
+- `SMTP_HOST`, `SMTP_PORT` (e.g. 587), `SMTP_USER`, `SMTP_PASS`
+- `SMTP_SECURE=true` for port 465
+- `MAIL_FROM` (optional, default: SMTP_USER)
+
+---
+
 ## Suggested test order
 
 1. **Health** – GET `/health`  
