@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Hackfusion API",
-    "description": "Routes for Hackfusion backend. Set {{baseUrl}} to http://localhost:3000 (or your PORT). After Login, use the returned accessToken in Authorization for protected routes.",
+    "description": "Import this collection in Postman.\n\n1. Set baseUrl: Collection → Variables → baseUrl = http://localhost:3000 (or your PORT)\n2. Run **Auth → Login** (or Register); the script will save accessToken automatically.\n3. For protected routes (Attempts, Answers, Get me, Logout), the token is sent via Authorization header.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -36,13 +36,10 @@
               "script": {
                 "exec": [
                   "if (pm.response.code === 201) {",
-                  "  const json = pm.response.json();",
-                  "  if (json.data && json.data.accessToken) {",
-                  "    pm.collectionVariables.set('accessToken', json.data.accessToken);",
-                  "  }",
-                  "  if (json.data && json.data.user && json.data.user.id) {",
-                  "    pm.collectionVariables.set('userId', json.data.user.id);",
-                  "  }",
+                  "  const j = pm.response.json();",
+                  "  const d = j.data || j;",
+                  "  if (d.accessToken) pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "  if (d.user && d.user.id) pm.collectionVariables.set('userId', d.user.id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -67,13 +64,10 @@
               "script": {
                 "exec": [
                   "if (pm.response.code === 200) {",
-                  "  const json = pm.response.json();",
-                  "  if (json.data && json.data.accessToken) {",
-                  "    pm.collectionVariables.set('accessToken', json.data.accessToken);",
-                  "  }",
-                  "  if (json.data && json.data.user && json.data.user.id) {",
-                  "    pm.collectionVariables.set('userId', json.data.user.id);",
-                  "  }",
+                  "  const j = pm.response.json();",
+                  "  const d = j.data || j;",
+                  "  if (d.accessToken) pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "  if (d.user && d.user.id) pm.collectionVariables.set('userId', d.user.id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -113,7 +107,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"refreshToken\": \"<paste refresh token from login/register>\"\n}"
+              "raw": "{\n  \"refreshToken\": \"PASTE_REFRESH_TOKEN_FROM_LOGIN_RESPONSE\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/auth/refresh-token"
           }
@@ -147,10 +141,9 @@
               "script": {
                 "exec": [
                   "if (pm.response.code === 201) {",
-                  "  const json = pm.response.json();",
-                  "  if (json.data && json.data.id) {",
-                  "    pm.collectionVariables.set('userId', json.data.id);",
-                  "  }",
+                  "  const j = pm.response.json();",
+                  "  const d = j.data || j;",
+                  "  if (d.id) pm.collectionVariables.set('userId', d.id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -200,10 +193,9 @@
               "script": {
                 "exec": [
                   "if (pm.response.code === 201) {",
-                  "  const json = pm.response.json();",
-                  "  if (json.data && json.data.id) {",
-                  "    pm.collectionVariables.set('attemptId', json.data.id);",
-                  "  }",
+                  "  const j = pm.response.json();",
+                  "  const d = j.data || j;",
+                  "  if (d.id) pm.collectionVariables.set('attemptId', d.id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -239,7 +231,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"attemptId\": \"{{attemptId}}\",\n  \"questionId\": \"<question-uuid>\",\n  \"answerText\": \"My answer\",\n  \"answerData\": null,\n  \"version\": 1\n}"
+              "raw": "{\n  \"attemptId\": \"{{attemptId}}\",\n  \"questionId\": \"REPLACE_WITH_QUESTION_UUID\",\n  \"answerText\": \"My answer\",\n  \"answerData\": null,\n  \"version\": 1\n}"
             },
             "url": "{{baseUrl}}/api/answers"
           }
