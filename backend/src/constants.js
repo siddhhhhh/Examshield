@@ -12,6 +12,22 @@ export const REDIS_ENABLED = Boolean(
 );
 export const CACHE_TTL_SECONDS = Number(process.env.CACHE_TTL_SECONDS) || 300; // 5 min default
 
+// Part 2: Attempt cache TTLs (seconds)
+export const CACHE_ATTEMPT_QUESTIONS_TTL = Number(process.env.CACHE_ATTEMPT_QUESTIONS_TTL) || 120;
+export const CACHE_ATTEMPT_TIME_TTL = Number(process.env.CACHE_ATTEMPT_TIME_TTL) || 10;
+export const CACHE_IN_PROGRESS_ATTEMPT_TTL = Number(process.env.CACHE_IN_PROGRESS_ATTEMPT_TTL) || 60;
+
+// Integrity
+export const RESUME_COUNT_VIOLATION_THRESHOLD = Number(process.env.RESUME_COUNT_VIOLATION_THRESHOLD) || 10;
+export const SYNC_QUEUE_MAX_RETRIES = Number(process.env.SYNC_QUEUE_MAX_RETRIES) || 5;
+
+// Rate limiting (Part 2)
+export const RATE_LIMIT_ANSWER_WINDOW_SEC = Number(process.env.RATE_LIMIT_ANSWER_WINDOW_SEC) || 60;
+export const RATE_LIMIT_ANSWER_MAX = Number(process.env.RATE_LIMIT_ANSWER_MAX) || 120;
+
+// Heartbeat (Part 2) - TTL for last_seen:attemptId
+export const HEARTBEAT_TTL_SEC = Number(process.env.HEARTBEAT_TTL_SEC) || 7200; // 2 hours
+
 // API Routes
 export const API_PREFIX = '/api/v1';
 

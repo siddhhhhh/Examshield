@@ -54,7 +54,19 @@ app.get('/health', async (req, res) => {
 });
 import attemptRoutes from "./routes/attempt.routes.js";
 import answerRoutes from "./routes/answer.routes.js";
+import examRoutes from "./routes/exam.routes.js";
+import violationRoutes from "./routes/violation.routes.js";
+import geminiRoutes from "./routes/gemini.routes.js";
 
+// ---- AI (Gemini) - instructor only ----
+app.use(`${API_PREFIX}/ai`, geminiRoutes);
+
+// ---- Part 2 routes (exam taking, sync, integrity) ----
+app.use(`${API_PREFIX}/attempts`, attemptRoutes);
+app.use(`${API_PREFIX}/exams`, examRoutes);
+app.use(`${API_PREFIX}/violations`, violationRoutes);
+
+// Backward compat (legacy paths)
 app.use("/api/attempts", attemptRoutes);
 app.use("/api/answers", answerRoutes);
 

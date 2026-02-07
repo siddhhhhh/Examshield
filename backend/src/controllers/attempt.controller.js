@@ -2,6 +2,58 @@ import prisma from "../db/connection.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { appendAuditLog } from "../services/audit.service.js";
+import { checkResumeCount } from "../services/integrity.service.js";
+import { cacheGet, cacheSet, cacheDel, cacheKey, setHeartbeat } from "../utils/cache.js";
+import {
+  CACHE_ATTEMPT_QUESTIONS_TTL,
+  CACHE_ATTEMPT_TIME_TTL,
+  CACHE_IN_PROGRESS_ATTEMPT_TTL,
+  RESUME_COUNT_VIOLATION_THRESHOLD,
+} from "../constants.js";
+import crypto from "crypto";
+
+function getClientMeta(req) {
+  return {
+    ipAddress: req.ip || req.connection?.remoteAddress || null,
+    userAgent: req.get?.("user-agent") || null,
+  };
+}
+
+/** Invalidate Redis caches for an attempt (call on submit). */
+async function invalidateAttemptCaches(attemptId, examId, studentId) {
+  await cacheDel(
+    cacheKey("attempt_questions", attemptId),
+    cacheKey("attempt_time", attemptId),
+    cacheKey("in_progress_attempt", `${studentId}:${examId}`)
+  );
+}
+
+/** Stub for is_exam_active when Postgres function does not exist yet. */
+async function isExamActive(examId, studentId) {
+  try {
+    const [result] = await prisma.$queryRaw`
+      SELECT is_exam_active(${examId}::uuid, ${studentId}::uuid) AS active;
+    `;
+    return result?.active === true;
+  } catch {
+    // Fallback: basic checks when is_exam_active is not in DB
+    const exam = await prisma.exam.findUnique({
+      where: { id: examId },
+    });
+    if (!exam || !exam.isPublished) return false;
+    const now = new Date();
+    if (now < exam.startTime || now > exam.endTime) return false;
+    const completed = await prisma.examAttempt.count({
+      where: {
+        examId,
+        studentId,
+        status: { in: ["submitted", "auto_submitted", "graded"] },
+      },
+    });
+    return completed < exam.maxAttempts;
+  }
+}
 
 /**
  * START EXAM ATTEMPT
@@ -9,24 +61,16 @@ import asyncHandler from "../utils/asyncHandler.js";
 export const startAttempt = asyncHandler(async (req, res) => {
   const { examId } = req.params;
   const studentId = req.user.id;
+  const serverTime = req.serverTime || new Date();
 
-  // Check if exam is active (Postgres function)
-  const [result] = await prisma.$queryRaw`
-    SELECT is_exam_active(${examId}::uuid, ${studentId}::uuid) AS active;
-  `;
-
-  if (!result.active) {
+  const active = await isExamActive(examId, studentId);
+  if (!active) {
     throw new ApiError(403, "Exam is not active");
   }
 
   const existingAttempt = await prisma.examAttempt.findFirst({
-    where: {
-      examId,
-      studentId,
-      status: "in_progress",
-    },
+    where: { examId, studentId, status: "in_progress" },
   });
-
   if (existingAttempt) {
     throw new ApiError(400, "Exam attempt already in progress");
   }
@@ -34,9 +78,20 @@ export const startAttempt = asyncHandler(async (req, res) => {
   const exam = await prisma.exam.findUnique({
     where: { id: examId },
   });
-
   if (!exam) {
     throw new ApiError(404, "Exam not found");
+  }
+
+  let timeExtensionsMinutes = 0;
+  const accommodation = await prisma.accommodationRequest.findFirst({
+    where: {
+      examId,
+      studentId,
+      status: "approved",
+    },
+  });
+  if (accommodation?.timeExtensionMinutes) {
+    timeExtensionsMinutes = accommodation.timeExtensionMinutes;
   }
 
   const attempt = await prisma.examAttempt.create({
@@ -44,18 +99,19 @@ export const startAttempt = asyncHandler(async (req, res) => {
       examId,
       studentId,
       status: "in_progress",
-      serverStartTime: req.serverTime,
+      serverStartTime: serverTime,
       allocatedDurationMinutes: exam.durationMinutes,
+      timeExtensionsMinutes,
     },
   });
 
-  await prisma.auditLog.create({
-    data: {
-      attemptId: attempt.id,
-      eventType: "session_start",
-      eventData: { message: "Exam started" },
-      logHash: "GENESIS",
-    },
+  const meta = getClientMeta(req);
+  await appendAuditLog({
+    attemptId: attempt.id,
+    eventType: "session_start",
+    eventData: { message: "Exam started", examId },
+    serverTimestamp: serverTime,
+    ...meta,
   });
 
   res.status(201).json(
@@ -68,12 +124,10 @@ export const startAttempt = asyncHandler(async (req, res) => {
  */
 export const submitAttempt = asyncHandler(async (req, res) => {
   const { attemptId } = req.params;
+  const attempt = req.attempt; // from attemptOwnership middleware
+  const serverTime = req.serverTime || new Date();
 
-  const attempt = await prisma.examAttempt.findUnique({
-    where: { id: attemptId },
-  });
-
-  if (!attempt || attempt.status !== "in_progress") {
+  if (attempt.status !== "in_progress") {
     throw new ApiError(400, "Invalid or inactive exam attempt");
   }
 
@@ -81,20 +135,472 @@ export const submitAttempt = asyncHandler(async (req, res) => {
     where: { id: attemptId },
     data: {
       status: "submitted",
-      serverSubmitTime: req.serverTime,
+      serverSubmitTime: serverTime,
     },
   });
 
-  await prisma.auditLog.create({
-    data: {
-      attemptId,
-      eventType: "submit",
-      eventData: { message: "Exam submitted" },
-      logHash: "SUBMIT_HASH",
-    },
+  const meta = getClientMeta(req);
+  await appendAuditLog({
+    attemptId,
+    eventType: "submit",
+    eventData: { message: "Exam submitted" },
+    serverTimestamp: serverTime,
+    ...meta,
   });
+
+  await invalidateAttemptCaches(attemptId, attempt.examId, attempt.studentId);
+
+  res.json(new ApiResponse(200, null, "Exam submitted successfully"));
+});
+
+/**
+ * GET IN-PROGRESS ATTEMPT (resume)
+ */
+export const getInProgressAttempt = asyncHandler(async (req, res) => {
+  const examId = req.query.examId;
+  const studentId = req.user.id;
+  if (!examId) {
+    throw new ApiError(400, "examId query is required");
+  }
+
+  const cacheKeyInProgress = cacheKey("in_progress_attempt", `${studentId}:${examId}`);
+  const cached = await cacheGet(cacheKeyInProgress);
+  if (cached?.attemptId) {
+    const attempt = await prisma.examAttempt.findUnique({
+      where: { id: cached.attemptId },
+      include: { exam: true },
+    });
+    if (attempt?.status === "in_progress") {
+      const serverTime = new Date();
+      const endMs =
+        new Date(attempt.serverStartTime).getTime() +
+        (attempt.allocatedDurationMinutes + attempt.timeExtensionsMinutes) * 60 * 1000;
+      const remainingSeconds = Math.max(0, Math.floor((endMs - serverTime.getTime()) / 1000));
+      return res.json(
+        new ApiResponse(200, {
+          attempt,
+          checkpoint: {
+            lastCheckpointTime: attempt.lastCheckpointTime,
+            checkpointData: attempt.checkpointData,
+          },
+          remainingSeconds,
+          serverTime: serverTime.toISOString(),
+        }, "In-progress attempt found")
+      );
+    }
+  }
+
+  const attempt = await prisma.examAttempt.findFirst({
+    where: { examId, studentId, status: "in_progress" },
+    include: { exam: true },
+  });
+
+  if (!attempt) {
+    return res.json(new ApiResponse(200, null, "No in-progress attempt"));
+  }
+
+  await cacheSet(cacheKeyInProgress, { attemptId: attempt.id }, CACHE_IN_PROGRESS_ATTEMPT_TTL);
+
+  const serverTime = new Date();
+  const endMs =
+    new Date(attempt.serverStartTime).getTime() +
+    (attempt.allocatedDurationMinutes + attempt.timeExtensionsMinutes) * 60 * 1000;
+  const remainingSeconds = Math.max(0, Math.floor((endMs - serverTime.getTime()) / 1000));
 
   res.json(
-    new ApiResponse(200, null, "Exam submitted successfully")
+    new ApiResponse(200, {
+      attempt,
+      checkpoint: {
+        lastCheckpointTime: attempt.lastCheckpointTime,
+        checkpointData: attempt.checkpointData,
+      },
+      remainingSeconds,
+      serverTime: serverTime.toISOString(),
+    }, "In-progress attempt found")
   );
+});
+
+/**
+ * GET ATTEMPT STATUS
+ */
+export const getAttemptStatus = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  const summary = await prisma.studentAnswer.groupBy({
+    by: ["attemptId"],
+    where: { attemptId: attempt.id },
+    _count: { id: true },
+  });
+  const answerCount = summary[0]?._count?.id ?? 0;
+  res.json(
+    new ApiResponse(200, {
+      ...attempt,
+      answerCount,
+    }, "Attempt status")
+  );
+});
+
+/**
+ * GET CHECKPOINT
+ */
+export const getCheckpoint = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  if (attempt.status !== "in_progress") {
+    throw new ApiError(400, "Attempt is not in progress");
+  }
+  if (attempt.studentId !== req.user.id) {
+    throw new ApiError(403, "Not your attempt");
+  }
+  res.json(
+    new ApiResponse(200, {
+      lastCheckpointTime: attempt.lastCheckpointTime,
+      checkpointData: attempt.checkpointData ?? {},
+    }, "Checkpoint")
+  );
+});
+
+/**
+ * SAVE CHECKPOINT
+ */
+export const saveCheckpoint = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  const { checkpointData } = req.body || {};
+  if (attempt.status !== "in_progress") {
+    throw new ApiError(400, "Attempt is not in progress");
+  }
+  if (attempt.studentId !== req.user.id) {
+    throw new ApiError(403, "Not your attempt");
+  }
+
+  const now = new Date();
+  await prisma.examAttempt.update({
+    where: { id: attempt.id },
+    data: {
+      lastCheckpointTime: now,
+      checkpointData: checkpointData ?? {},
+    },
+  });
+
+  const meta = getClientMeta(req);
+  await appendAuditLog({
+    attemptId: attempt.id,
+    eventType: "checkpoint_save",
+    eventData: { checkpointData: checkpointData ?? {} },
+    serverTimestamp: now,
+    ...meta,
+  });
+
+  await checkResumeCount(attempt.id, RESUME_COUNT_VIOLATION_THRESHOLD);
+  await setHeartbeat(attempt.id);
+
+  res.json(new ApiResponse(200, { lastCheckpointTime: now }, "Checkpoint saved"));
+});
+
+/** Deterministic order: seed from attemptId + examId, then sort by hash(seed + questionId). */
+function deterministicQuestionOrder(attemptId, examId, examQuestions, randomizeOptions) {
+  const seed = crypto.createHash("sha256").update(attemptId + examId).digest("hex");
+  const withSortKey = examQuestions.map((eq) => {
+    const h = crypto.createHash("sha256").update(seed + eq.question.id).digest("hex");
+    return { ...eq, _sortKey: h };
+  });
+  withSortKey.sort((a, b) => (a._sortKey < b._sortKey ? -1 : 1));
+  return withSortKey.map(({ question, orderIndex, pointsOverride, _sortKey, ...rest }) => {
+    let q = { ...question };
+    if (!randomizeOptions || !q.options) {
+      return { ...rest, question: q, orderIndex, pointsOverride };
+    }
+    const optSeed = crypto.createHash("sha256").update(seed + q.id + "opts").digest("hex");
+    const options = Array.isArray(q.options) ? [...q.options] : Object.entries(q.options || {});
+    const withKey = options.map((o, i) => ({
+      v: o,
+      k: crypto.createHash("sha256").update(optSeed + String(i)).digest("hex"),
+    }));
+    withKey.sort((a, b) => (a.k < b.k ? -1 : 1));
+    const shuffled = Array.isArray(q.options)
+      ? withKey.map((x) => x.v)
+      : Object.fromEntries(withKey.map((x) => x.v));
+    q = { ...q, options: shuffled };
+    return { ...rest, question: q, orderIndex, pointsOverride };
+  });
+}
+
+/**
+ * GET QUESTIONS FOR ATTEMPT (deterministic, no correctAnswer)
+ */
+export const getQuestionsForAttempt = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  if (attempt.status !== "in_progress" && attempt.status !== "submitted" && attempt.status !== "auto_submitted" && attempt.status !== "graded") {
+    throw new ApiError(400, "Attempt not started or invalid");
+  }
+
+  const cacheKeyQuestions = cacheKey("attempt_questions", attempt.id);
+  const cached = await cacheGet(cacheKeyQuestions);
+  if (cached && Array.isArray(cached)) {
+    return res.json(new ApiResponse(200, cached, "Questions (cached)"));
+  }
+
+  const examQuestions = await prisma.examQuestion.findMany({
+    where: { examId: attempt.examId },
+    include: {
+      question: true,
+    },
+    orderBy: { orderIndex: "asc" },
+  });
+
+  const exam = await prisma.exam.findUnique({
+    where: { id: attempt.examId },
+  });
+  const randomizeQuestions = exam?.randomizeQuestions ?? true;
+  const randomizeOptions = exam?.randomizeOptions ?? true;
+
+  const ordered = randomizeQuestions
+    ? deterministicQuestionOrder(attempt.id, attempt.examId, examQuestions, randomizeOptions)
+    : examQuestions.map((eq) => ({
+        question: eq.question,
+        orderIndex: eq.orderIndex,
+        pointsOverride: eq.pointsOverride,
+      }));
+
+  const safe = ordered.map(({ question, ...rest }) => {
+    const { correctAnswer, ...qSafe } = question;
+    return { ...rest, question: qSafe };
+  });
+
+  await cacheSet(cacheKeyQuestions, safe, CACHE_ATTEMPT_QUESTIONS_TTL);
+
+  res.json(new ApiResponse(200, safe, "Questions"));
+});
+
+/**
+ * GET REMAINING TIME
+ */
+export const getRemainingTime = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  if (attempt.status !== "in_progress") {
+    throw new ApiError(400, "Attempt is not in progress");
+  }
+
+  const cacheKeyTime = cacheKey("attempt_time", attempt.id);
+  const cached = await cacheGet(cacheKeyTime);
+  if (cached?.remainingSeconds !== undefined && cached?.expiresAt) {
+    const expiresAt = new Date(cached.expiresAt);
+    if (expiresAt > new Date()) {
+      return res.json(new ApiResponse(200, { ...cached, serverTime: new Date().toISOString() }, "Time (cached)"));
+    }
+  }
+
+  const exam = await prisma.exam.findUnique({ where: { id: attempt.examId } });
+  const graceMinutes = exam?.gracePeriodMinutes ?? 0;
+  const totalMinutes = attempt.allocatedDurationMinutes + attempt.timeExtensionsMinutes + graceMinutes;
+  const endMs = new Date(attempt.serverStartTime).getTime() + totalMinutes * 60 * 1000;
+  const now = new Date();
+  let remainingSeconds = Math.max(0, Math.floor((endMs - now.getTime()) / 1000));
+
+  if (remainingSeconds <= 0) {
+    await prisma.examAttempt.update({
+      where: { id: attempt.id },
+      data: { status: "auto_submitted", serverSubmitTime: now },
+    });
+    const meta = getClientMeta(req);
+    await appendAuditLog({
+      attemptId: attempt.id,
+      eventType: "submit",
+      eventData: { message: "Auto-submitted (time up)" },
+      serverTimestamp: now,
+      ...meta,
+    });
+    await invalidateAttemptCaches(attempt.id, attempt.examId, attempt.studentId);
+  }
+
+  const expiresAt = new Date(endMs);
+  const payload = {
+    remainingSeconds: Math.max(0, remainingSeconds),
+    serverTime: now.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+  };
+  await cacheSet(cacheKeyTime, { ...payload, expiresAt: payload.expiresAt }, CACHE_ATTEMPT_TIME_TTL);
+
+  res.json(new ApiResponse(200, payload, "Time"));
+});
+
+/**
+ * SERVER TIME (optional)
+ */
+export const getServerTime = asyncHandler(async (req, res) => {
+  res.json(new ApiResponse(200, { serverTime: new Date().toISOString() }, "Server time"));
+});
+
+/**
+ * CONNECTION EVENTS (disconnect / reconnect)
+ */
+export const reportConnectionEvent = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  const { eventType, clientTimestamp } = req.body || {};
+  if (!["disconnect", "reconnect"].includes(eventType)) {
+    throw new ApiError(400, "eventType must be disconnect or reconnect");
+  }
+  if (attempt.status !== "in_progress") {
+    throw new ApiError(400, "Attempt is not in progress");
+  }
+
+  const now = new Date();
+  if (eventType === "disconnect") {
+    await prisma.connectionEvent.create({
+      data: {
+        attemptId: attempt.id,
+        eventType: "disconnect",
+        disconnectedAt: now,
+      },
+    });
+    const meta = getClientMeta(req);
+    await appendAuditLog({
+      attemptId: attempt.id,
+      eventType: "connection_disconnect",
+      eventData: { clientTimestamp: clientTimestamp || null },
+      serverTimestamp: now,
+      clientTimestamp: clientTimestamp ? new Date(clientTimestamp) : null,
+      ...meta,
+    });
+  } else {
+    const last = await prisma.connectionEvent.findFirst({
+      where: { attemptId: attempt.id },
+      orderBy: { createdAt: "desc" },
+    });
+    let durationSeconds = null;
+    if (last?.disconnectedAt) {
+      durationSeconds = Math.floor((now - last.disconnectedAt) / 1000);
+      await prisma.connectionEvent.update({
+        where: { id: last.id },
+        data: { reconnectedAt: now, durationSeconds },
+      });
+    } else {
+      await prisma.connectionEvent.create({
+        data: {
+          attemptId: attempt.id,
+          eventType: "reconnect",
+          reconnectedAt: now,
+        },
+      });
+    }
+    const meta = getClientMeta(req);
+    await appendAuditLog({
+      attemptId: attempt.id,
+      eventType: "connection_reconnect",
+      eventData: { durationSeconds },
+      serverTimestamp: now,
+      ...meta,
+    });
+  }
+
+  res.json(new ApiResponse(200, null, "Event recorded"));
+});
+
+/**
+ * LIST AUDIT LOG (replay)
+ */
+export const listAuditLog = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  const logs = await prisma.auditLog.findMany({
+    where: { attemptId: attempt.id },
+    orderBy: { serverTimestamp: "asc" },
+  });
+  res.json(new ApiResponse(200, logs, "Audit log"));
+});
+
+/**
+ * VERIFY AUDIT CHAIN
+ */
+export const verifyAuditChain = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  const logs = await prisma.auditLog.findMany({
+    where: { attemptId: attempt.id },
+    orderBy: { serverTimestamp: "asc" },
+  });
+  const { computeAuditHash } = await import("../utils/auditHash.js");
+  const GENESIS = "GENESIS";
+  let prevHash = GENESIS;
+  for (let i = 0; i < logs.length; i++) {
+    const log = logs[i];
+    const expected = computeAuditHash(
+      prevHash,
+      log.eventType,
+      log.eventData,
+      log.serverTimestamp,
+      log.clientTimestamp
+    );
+    if (expected !== log.logHash) {
+      return res.json(
+        new ApiResponse(200, { valid: false, firstBrokenIndex: i, logId: log.id }, "Chain invalid")
+      );
+    }
+    prevHash = log.logHash;
+  }
+  res.json(new ApiResponse(200, { valid: true }, "Chain valid"));
+});
+
+/**
+ * LIST VIOLATIONS FOR ATTEMPT
+ */
+export const listViolationsForAttempt = asyncHandler(async (req, res) => {
+  const attempt = req.attempt;
+  const violations = await prisma.integrityViolation.findMany({
+    where: { attemptId: attempt.id },
+    orderBy: { createdAt: "desc" },
+  });
+  res.json(new ApiResponse(200, violations, "Violations"));
+});
+
+/**
+ * GET AVAILABLE EXAMS (student)
+ */
+export const getAvailableExams = asyncHandler(async (req, res) => {
+  const studentId = req.user.id;
+  const now = new Date();
+  const exams = await prisma.exam.findMany({
+    where: {
+      isPublished: true,
+      startTime: { lte: now },
+      endTime: { gte: now },
+    },
+    include: {
+      _count: {
+        select: {
+          attempts: {
+            where: {
+              studentId,
+              status: { in: ["submitted", "auto_submitted", "graded"] },
+            },
+          },
+        },
+      },
+    },
+  });
+  const available = exams.filter((e) => {
+    const completed = e._count.attempts;
+    return completed < e.maxAttempts;
+  });
+  const safe = available.map(({ _count, ...e }) => e);
+  res.json(new ApiResponse(200, safe, "Available exams"));
+});
+
+/**
+ * MY ATTEMPTS FOR EXAM
+ */
+export const getMyAttemptsForExam = asyncHandler(async (req, res) => {
+  const { examId } = req.params;
+  const studentId = req.user.id;
+  const attempts = await prisma.examAttempt.findMany({
+    where: { examId, studentId },
+    orderBy: { attemptNumber: "asc" },
+    select: {
+      id: true,
+      attemptNumber: true,
+      status: true,
+      serverStartTime: true,
+      serverSubmitTime: true,
+      score: true,
+      maxScore: true,
+      percentage: true,
+    },
+  });
+  res.json(new ApiResponse(200, attempts, "My attempts"));
 });
