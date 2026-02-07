@@ -39,60 +39,119 @@ export const CTASection = () => {
   }, []);
 
   return (
-    <section ref={sectionRef} className="px-6 py-32 max-w-7xl mx-auto" style={{ perspective: "1000px" }}>
+    <section ref={sectionRef} className="px-6 py-32 max-w-7xl mx-auto" style={{ perspective: "1500px" }}>
       <motion.div
         ref={cardRef}
-        className="relative rounded-[2.5rem] overflow-hidden"
-        style={{ opacity: 0 }}
+        whileHover={{ 
+          scale: 1.02,
+          rotateX: 2,
+          transition: { duration: 0.3 }
+        }}
+        className="relative rounded-[2.5rem] overflow-hidden shadow-2xl"
+        style={{ opacity: 0, transformStyle: "preserve-3d" }}
       >
-        {/* Gradient background */}
-        <div className="absolute inset-0 gradient-primary" />
+        {/* Enhanced gradient background with animation */}
+        <motion.div 
+          className="absolute inset-0 gradient-primary"
+          animate={{ 
+            backgroundPosition: ["0% 0%", "100% 100%", "0% 0%"],
+          }}
+          transition={{ duration: 10, repeat: Infinity, ease: "linear" }}
+          style={{ backgroundSize: "200% 200%" }}
+        />
         
-        {/* Animated pattern overlay */}
-        <div className="absolute inset-0 opacity-10">
-          <div 
+        {/* Animated pattern overlay with depth */}
+        <div className="absolute inset-0 opacity-[0.15]">
+          <motion.div 
             className="absolute inset-0"
             style={{
-              backgroundImage: `radial-gradient(circle at 2px 2px, rgba(255,255,255,0.15) 1px, transparent 0)`,
+              backgroundImage: `radial-gradient(circle at 2px 2px, rgba(255,255,255,0.2) 1px, transparent 0)`,
               backgroundSize: "32px 32px",
             }}
+            animate={{ 
+              backgroundPosition: ["0px 0px", "32px 32px"],
+            }}
+            transition={{ duration: 20, repeat: Infinity, ease: "linear" }}
           />
         </div>
 
-        {/* Floating orbs */}
+        {/* Enhanced floating orbs with 3D motion */}
         <motion.div
-          animate={{ scale: [1, 1.2, 1], opacity: [0.3, 0.5, 0.3] }}
-          transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute -top-20 -right-20 w-64 h-64 bg-primary-foreground/10 rounded-full blur-[80px]"
+          animate={{ 
+            scale: [1, 1.3, 1], 
+            opacity: [0.2, 0.5, 0.2],
+            x: [0, 50, 0],
+            y: [0, -30, 0],
+            rotateZ: [0, 180, 360],
+          }}
+          transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute -top-20 -right-20 w-80 h-80 bg-primary-foreground/10 rounded-full blur-[100px]"
         />
         <motion.div
-          animate={{ scale: [1, 1.3, 1], opacity: [0.2, 0.4, 0.2] }}
-          transition={{ duration: 8, repeat: Infinity, ease: "easeInOut", delay: 1 }}
-          className="absolute -bottom-20 -left-20 w-48 h-48 bg-primary-foreground/10 rounded-full blur-[60px]"
+          animate={{ 
+            scale: [1, 1.4, 1], 
+            opacity: [0.15, 0.4, 0.15],
+            x: [0, -50, 0],
+            y: [0, 30, 0],
+            rotateZ: [360, 180, 0],
+          }}
+          transition={{ duration: 10, repeat: Infinity, ease: "easeInOut", delay: 1 }}
+          className="absolute -bottom-20 -left-20 w-64 h-64 bg-primary-foreground/10 rounded-full blur-[80px]"
         />
 
         <div className="relative z-10 p-12 md:p-20 text-center">
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
+            initial={{ opacity: 0, y: 20, scale: 0.9 }}
+            whileInView={{ opacity: 1, y: 0, scale: 1 }}
             viewport={{ once: true }}
-            transition={{ delay: 0.2 }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold tracking-wide uppercase bg-primary-foreground/20 text-primary-foreground mb-8"
+            transition={{ delay: 0.2, type: "spring" }}
+            whileHover={{ scale: 1.05 }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold tracking-wide uppercase bg-primary-foreground/20 text-primary-foreground mb-8 backdrop-blur-sm cursor-default"
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <motion.div
+              animate={{ rotate: 360, scale: [1, 1.2, 1] }}
+              transition={{ 
+                rotate: { duration: 3, repeat: Infinity, ease: "linear" },
+                scale: { duration: 2, repeat: Infinity, ease: "easeInOut" }
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </motion.div>
             Get Started Today
           </motion.div>
 
           <motion.h2
-            initial={{ opacity: 0, y: 20 }}
+            initial={{ opacity: 0, y: 30 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
             transition={{ delay: 0.3 }}
             className="text-4xl md:text-6xl font-black text-primary-foreground mb-6 leading-tight"
           >
-            Ready to Transform
+            {["Ready", "to", "Transform"].map((word, i) => (
+              <motion.span
+                key={i}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: 0.4 + i * 0.1 }}
+                className="inline-block mr-[0.3em]"
+              >
+                {word}
+              </motion.span>
+            ))}
             <br />
-            Your Exams?
+            {["Your", "Exams?"].map((word, i) => (
+              <motion.span
+                key={i}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: 0.7 + i * 0.1 }}
+                className="inline-block mr-[0.3em]"
+              >
+                {word}
+              </motion.span>
+            ))}
           </motion.h2>
 
           <motion.p
@@ -113,21 +172,78 @@ export const CTASection = () => {
             transition={{ delay: 0.5 }}
             className="flex flex-wrap justify-center gap-4"
           >
-            <Button
-              size="lg"
-              className="bg-primary-foreground text-primary hover:bg-primary-foreground/90 border-0 px-10 text-base h-14 rounded-xl shadow-2xl group"
-              onClick={() => navigate("/login")}
+            <motion.div
+              whileHover={{ scale: 1.05, y: -3 }}
+              whileTap={{ scale: 0.98 }}
             >
-              Start Free Trial
-              <ArrowRight className="ml-2 h-5 w-5 group-hover:translate-x-1 transition-transform" />
-            </Button>
-            <Button
-              size="lg"
-              variant="outline"
-              className="bg-transparent border-2 border-primary-foreground/30 text-primary-foreground hover:bg-primary-foreground/10 px-10 text-base h-14 rounded-xl"
+              <Button
+                size="lg"
+                className="relative bg-primary-foreground text-primary hover:bg-primary-foreground/90 border-0 px-10 text-base h-14 rounded-xl shadow-2xl group overflow-hidden"
+                onClick={() => navigate("/login")}
+              >
+                {/* Animated shine effect */}
+                <motion.div
+                  className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                  initial={{ x: "-100%" }}
+                  whileHover={{ x: "100%" }}
+                  transition={{ duration: 0.6, ease: "easeInOut" }}
+                />
+                <span className="relative z-10 flex items-center">
+                  Start Free Trial
+                  <motion.div
+                    animate={{ x: [0, 3, 0] }}
+                    transition={{ duration: 1.5, repeat: Infinity }}
+                  >
+                    <ArrowRight className="ml-2 h-5 w-5" />
+                  </motion.div>
+                </span>
+              </Button>
+            </motion.div>
+            <motion.div
+              whileHover={{ scale: 1.05, y: -3 }}
+              whileTap={{ scale: 0.98 }}
             >
-              Contact Sales
-            </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="bg-transparent border-2 border-primary-foreground/30 text-primary-foreground hover:bg-primary-foreground/10 hover:border-primary-foreground/50 px-10 text-base h-14 rounded-xl backdrop-blur-sm transition-all"
+              >
+                Contact Sales
+              </Button>
+            </motion.div>
+          </motion.div>
+
+          {/* Enhanced trust indicators */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            whileInView={{ opacity: 1 }}
+            viewport={{ once: true }}
+            transition={{ delay: 0.6 }}
+            className="flex flex-wrap justify-center gap-6 mt-12 text-primary-foreground/70 text-sm"
+          >
+            {[
+              { icon: Shield, label: "SOC 2 Compliant" },
+              { icon: Lock, label: "End-to-End Encrypted" },
+              { icon: Sparkles, label: "No Credit Card Required" },
+            ].map((item, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: 0.7 + i * 0.1 }}
+                whileHover={{ scale: 1.1, y: -2 }}
+                className="flex items-center gap-2 cursor-default"
+              >
+                <motion.div
+                  animate={{ rotate: [0, 360] }}
+                  transition={{ duration: 10, repeat: Infinity, ease: "linear", delay: i * 2 }}
+                >
+                  <item.icon className="h-4 w-4" />
+                </motion.div>
+                <span>{item.label}</span>
+              </motion.div>
+            ))}
           </motion.div>
 
           {/* Trust indicators */}
