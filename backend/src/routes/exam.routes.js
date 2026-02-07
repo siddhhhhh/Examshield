@@ -24,11 +24,13 @@ router.use(verifyJWT);
 // Student can request accommodation (no role required)
 router.post('/:examId/accommodations', requestAccommodation);
 
-router.use(requireRole(['admin', 'instructor']));
-
+// GET / — list exams: students get published available+upcoming; instructors/admins get exams they created
 router.get('/', listExams);
-router.post('/', createExam);
+// GET /:id — any authenticated user; getExam uses canAccessExam (students may read published exams only)
 router.get('/:id', getExam);
+
+router.use(requireRole(['admin', 'instructor']));
+router.post('/', createExam);
 router.patch('/:id', updateExam);
 router.delete('/:id', deleteExam);
 router.get('/:examId/questions', listExamQuestions);

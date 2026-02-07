@@ -626,9 +626,9 @@ Promise-based wrapper over IndexedDB using the `idb` library:
 ```bash
 # Clone the repository
 git clone <YOUR_GIT_URL>
-cd examshield
+cd examshield-pro
 
-# Install dependencies
+# Install dependencies (required for ID verification: react-webcam, @vladmandic/face-api)
 npm install
 
 # Start development server
@@ -636,6 +636,15 @@ npm run dev
 ```
 
 The app will be available at `http://localhost:8080`.
+
+**If you see errors like “Failed to resolve import react-webcam” or “@vladmandic/face-api”:**  
+The packages are listed in `package.json` but may not be in `node_modules`. From the **frontend/examshield-pro** folder run:
+
+```bash
+npm install
+```
+
+Use **PowerShell** or **Command Prompt** if Git Bash fails. This installs `react-webcam` and `@vladmandic/face-api` (used for ID verification / selfie capture).
 
 ### Demo Credentials
 

@@ -19,6 +19,10 @@ import {
   listAuditLog,
   verifyAuditChain,
   listViolationsForAttempt,
+  getAvailableExams,
+  getUpcomingExams,
+  getMyAttempts,
+  getMyAttemptsForExam,
 } from "../controllers/attempt.controller.js";
 import { saveAnswer, batchSyncAnswers, getAnswersForAttempt } from "../controllers/answer.controller.js";
 import {
@@ -33,8 +37,37 @@ import {
 
 const router = express.Router();
 
-router.get("/:attemptId", verifyJWT, getAttempt);
-router.post("/:examId/start", verifyJWT, serverTime, startAttempt);
-router.post("/:attemptId/submit", verifyJWT, serverTime, submitAttempt);
+// ── Student: list available & upcoming exams ───────────────────────
+router.get("/available-exams", verifyJWT, getAvailableExams);
+router.get("/upcoming-exams", verifyJWT, getUpcomingExams);
+router.get("/server-time", verifyJWT, getServerTime);
+router.get("/in-progress", verifyJWT, inProgressQuery, validateRequest, getInProgressAttempt);
+router.get("/my-attempts", verifyJWT, getMyAttempts);
+router.get("/exam/:examId/my-attempts", verifyJWT, getMyAttemptsForExam);
+
+// ── Start attempt (examId in path) ────────────────────────────────────
+router.post("/:examId/start", verifyJWT, serverTime, startAttemptParams, validateRequest, startAttempt);
+
+// ── Attempt-scoped routes (attemptId) ──────────────────────────────────
+router.get("/:attemptId", verifyJWT, attemptIdParam, validateRequest, attemptOwnership, getAttempt);
+router.post("/:attemptId/submit", verifyJWT, serverTime, attemptIdParam, validateRequest, attemptOwnership, submitAttempt);
+
+router.get("/:attemptId/status", verifyJWT, attemptOwnership, getAttemptStatus);
+router.get("/:attemptId/checkpoint", verifyJWT, attemptOwnership, getCheckpoint);
+router.post("/:attemptId/checkpoint", verifyJWT, attemptOwnership, saveCheckpointBody, validateRequest, saveCheckpoint);
+router.get("/:attemptId/questions", verifyJWT, attemptOwnership, getQuestionsForAttempt);
+router.get("/:attemptId/remaining-time", verifyJWT, attemptOwnership, getRemainingTime);
+router.post("/:attemptId/connection-event", verifyJWT, attemptOwnership, connectionEventBody, validateRequest, reportConnectionEvent);
+router.get("/:attemptId/audit", verifyJWT, attemptOwnership, listAuditLog);
+router.get("/:attemptId/verify-audit", verifyJWT, attemptOwnership, verifyAuditChain);
+router.get("/:attemptId/violations", verifyJWT, attemptOwnership, listViolationsForAttempt);
+
+// Answers (attemptId from params; body has questionId, version, etc.)
+router.get("/:attemptId/answers", verifyJWT, attemptOwnership, getAnswersForAttempt);
+router.post("/:attemptId/answers", verifyJWT, rateLimitAnswer, attemptOwnership, saveAnswerBody, validateRequest, (req, res, next) => {
+  req.body.attemptId = req.params.attemptId;
+  next();
+}, saveAnswer);
+router.post("/:attemptId/answers/batch", verifyJWT, attemptOwnership, batchSyncBody, validateRequest, batchSyncAnswers);
 
 export default router;

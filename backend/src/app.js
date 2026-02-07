@@ -16,6 +16,9 @@ dotenv.config();
 
 const app = express();
 
+// Disable ETag so API always returns 200 with body (no 304 Not Modified)
+app.set('etag', false);
+
 // Request id for logging (Part 1)
 app.use(requestIdMiddleware);
 

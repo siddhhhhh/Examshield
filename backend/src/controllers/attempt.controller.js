@@ -625,16 +625,82 @@ export const getAvailableExams = asyncHandler(async (req, res) => {
               status: { in: ["submitted", "auto_submitted", "graded"] },
             },
           },
+          questions: true,
         },
+      },
+      attempts: {
+        where: { studentId, status: "in_progress" },
+        select: { id: true },
+        take: 1,
       },
     },
   });
   const available = exams.filter((e) => {
     const completed = e._count.attempts;
-    return completed < e.maxAttempts;
+    return completed < (e.maxAttempts ?? 1);
   });
-  const safe = available.map(({ _count, ...e }) => e);
-  res.json(new ApiResponse(200, safe, "Available exams"));
+  const safe = available.map(({ _count, attempts, ...e }) => ({
+    ...e,
+    questionCount: _count?.questions ?? 0,
+    inProgressAttemptId: attempts?.[0]?.id ?? null,
+  }));
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.status(200).json(new ApiResponse(200, safe, "Available exams"));
+});
+
+/**
+ * GET UPCOMING EXAMS (student) — published exams with startTime > now
+ */
+export const getUpcomingExams = asyncHandler(async (req, res) => {
+  const studentId = req.user.id;
+  const now = new Date();
+  const exams = await prisma.exam.findMany({
+    where: {
+      isPublished: true,
+      startTime: { gt: now },
+      endTime: { gte: now },
+    },
+    include: {
+      _count: { select: { questions: true } },
+      attempts: {
+        where: {
+          studentId,
+          status: { in: ["submitted", "auto_submitted", "graded"] },
+        },
+        select: { id: true },
+      },
+    },
+  });
+  const safe = exams.map((e) => {
+    const { attempts, _count, ...rest } = e;
+    return {
+      ...rest,
+      questionCount: _count?.questions ?? 0,
+      completedAttempts: attempts?.length ?? 0,
+    };
+  });
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.status(200).json(new ApiResponse(200, safe, "Upcoming exams"));
+});
+
+/**
+ * MY ATTEMPTS (all for current student)
+ */
+export const getMyAttempts = asyncHandler(async (req, res) => {
+  const studentId = req.user.id;
+  const attempts = await prisma.examAttempt.findMany({
+    where: { studentId },
+    orderBy: [{ serverSubmitTime: "desc" }, { serverStartTime: "desc" }],
+    include: {
+      exam: { select: { id: true, title: true } },
+    },
+  });
+  const safe = attempts.map(({ exam, ...a }) => ({
+    ...a,
+    examTitle: exam?.title ?? null,
+  }));
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.status(200).json(new ApiResponse(200, safe, "My attempts"));
 });
 
 /**
