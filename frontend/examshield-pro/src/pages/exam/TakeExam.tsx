@@ -30,6 +30,52 @@ import { FullscreenStatusIndicator } from "@/components/shared/FullscreenStatusI
 import { exitFullscreen } from "@/utils/fullscreenUtils";
 import { useToast } from "@/hooks/use-toast";
 
+import * as attemptsApi from "@/lib/api";
+import type { Exam, Question } from "@/data/mockData";
+
+function mapAttemptQuestionsToQuestions(
+  items: attemptsApi.AttemptQuestionItem[],
+  examId: string
+): Question[] {
+  const typeMap: Record<string, Question["type"]> = {
+    multiple_choice: "mcq",
+    true_false: "true-false",
+    short_answer: "others",
+  };
+  return items.map((item) => {
+    const q = item.question;
+    const type = typeMap[q.questionType] ?? "others";
+    const opts = q.options;
+    const options = Array.isArray(opts) ? opts as string[] : opts && typeof opts === "object" ? Object.values(opts) : [];
+    return {
+      id: q.id,
+      examId,
+      type,
+      text: q.questionText,
+      options,
+      difficulty: (q.difficultyLevel === 1 ? "easy" : q.difficultyLevel === 3 ? "hard" : "medium") as Question["difficulty"],
+      points: Number(q.points),
+    };
+  });
+}
+
+function attemptToExam(attempt: attemptsApi.ApiAttempt): Exam {
+  const exam = attempt.exam;
+  return {
+    id: attempt.examId,
+    title: exam?.title ?? "Exam",
+    description: "",
+    duration: exam?.durationMinutes ?? 60,
+    totalQuestions: 0,
+    status: "in-progress",
+    date: attempt.serverStartTime,
+    instructorId: "",
+    courseCode: "",
+    startTime: exam?.startTime,
+    endTime: exam?.endTime,
+  };
+}
+
 const TakeExam = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -38,27 +84,30 @@ const TakeExam = () => {
     currentExam, questions, currentQuestionIndex, answers,
     flaggedQuestions, timeRemaining, examStatus, direction, fullscreenState,
   } = useAppSelector((s) => s.exam);
-  const { user } = useAppSelector((s) => s.auth);
+  const { user, accessToken } = useAppSelector((s) => s.auth);
   const allExams = useAppSelector((s) => s.data.exams);
   const allQuestions = useAppSelector((s) => s.data.questions);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [wasRestored, setWasRestored] = useState(false);
-  const [proctoringReady, setProctoringReady] = useState(false);
-  
-  // Fullscreen states
+  const [proctoringReady, setProctoringReady] = useState(false); // Fullscreen states
   const [showFullscreenConfirm, setShowFullscreenConfirm] = useState(false);
   const [showFullscreenWarning, setShowFullscreenWarning] = useState(false);
   const [fullscreenReady, setFullscreenReady] = useState(false);
-  
+  const [preStartExam, setPreStartExam] = useState<Exam | null>(null);
+  const [apiInitError, setApiInitError] = useState<string | null>(null);
+  const [startingAttempt, setStartingAttempt] = useState(false);
   const hasInitialized = useRef(false);
   const { toast } = useToast();
+  const answerVersionRef = useRef<Record<string, number>>({});
+  const [backendAttemptId, setBackendAttemptId] = useState<string | null>(null);
 
-  // Generate a stable attemptId for this exam session
-  const [attemptId] = useState(() => `live-${id}-${user?.id || "anon"}`);
+  const clientAttemptId = `live-${id}-${user?.id || "anon"}`;
+  const [attemptId, setAttemptId] = useState(clientAttemptId);
+  const effectiveAttemptId = backendAttemptId ?? attemptId;
 
   // ── Tamper detection (tab-switch, copy/paste) ─────────────
   useExamProctor({
-    attemptId,
+    attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
     enabled: proctoringReady && fullscreenReady && examStatus === "in-progress",
   });
@@ -72,7 +121,7 @@ const TakeExam = () => {
     requestPermission,
     stopMedia,
   } = useMediaProctor({
-    attemptId,
+    attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
     enabled: proctoringReady && fullscreenReady && examStatus === "in-progress",
   });
@@ -132,71 +181,94 @@ const TakeExam = () => {
     isSyncing,
     persistAnswer,
   } = useOfflineSync({
-    attemptId,
+    attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
   });
 
-  // ── Check for saved exam state BEFORE initializing ────────
+  // ── API: resume in-progress or prepare pre-start ─────────
   useEffect(() => {
-    if (examStatus === "idle" && id && !hasInitialized.current) {
-      async function checkForSavedState() {
-        try {
-          const { getExamState } = await import("@/lib/indexedDb");
-          const savedState = await getExamState(attemptId);
-          
-          if (savedState && savedState.examId === id && savedState.exam && savedState.questions && savedState.questions.length > 0) {
-            // Restore from saved state - use the exact same question order
-            const exam = savedState.exam;
-            const questions = savedState.questions; // Use saved order, don't reshuffle
-            
-            dispatch(startExam({ exam, questions }));
-            
-            // Restore timer and question index immediately
-            const now = Date.now();
-            const downtime = Math.floor((now - savedState.lastSeenAt) / 1000);
-            const gracePeriod = 30;
-            let restoredTime = savedState.remainingTime;
-            
-            if (downtime > gracePeriod) {
-              const excess = downtime - gracePeriod;
-              restoredTime = Math.max(0, savedState.remainingTime - excess);
-            }
-            
-            // Use setTimeout to ensure exam is started before restoring state
-            setTimeout(() => {
-              dispatch(restoreState({ 
-                remainingTime: restoredTime, 
-                currentQuestionIndex: Math.min(savedState.currentQuestionIndex, questions.length - 1)
-              }));
-            }, 100);
-            
-            setWasRestored(true);
-            setTimeout(() => setWasRestored(false), 5000);
-            hasInitialized.current = true;
-            return;
-          }
-        } catch (error) {
-          console.error("Error checking saved state:", error);
-        }
-        
-        // No saved state found - initialize new exam
-        const exam = allExams.find((e) => e.id === id);
-        const examQuestions = allQuestions.filter((q) => q.examId === id);
-        if (exam && examQuestions.length > 0) {
-          const seed = `${user?.id || "anon"}-${id}`;
-          const shuffled = seededShuffle(examQuestions, seed);
-          dispatch(startExam({ exam, questions: shuffled }));
+    if (examStatus !== "idle" || !id || !accessToken || hasInitialized.current) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const inProgress = await attemptsApi.getInProgressAttempt(accessToken, id);
+        if (cancelled) return;
+        if (inProgress?.attempt) {
+          const bid = inProgress.attempt.id;
+          setBackendAttemptId(bid);
+          const [qList, savedAnswers] = await Promise.all([
+            attemptsApi.getAttemptQuestions(accessToken, bid),
+            attemptsApi.getAnswersForAttempt(accessToken, bid),
+          ]);
+          if (cancelled) return;
+          const mappedQuestions = mapAttemptQuestionsToQuestions(qList, inProgress.attempt.examId);
+          const exam = attemptToExam(inProgress.attempt);
+          dispatch(startExam({ exam, questions: mappedQuestions }));
+          savedAnswers.forEach((a) => {
+            const val = a.answerData ?? a.answerText ?? "";
+            dispatch(selectAnswer({ questionId: a.questionId, answer: typeof val === "number" ? val : String(val) }));
+            answerVersionRef.current[a.questionId] = a.version;
+          });
+          dispatch(restoreState({ remainingTime: inProgress.remainingSeconds, currentQuestionIndex: 0 }));
+          setProctoringReady(true);
+          setWasRestored(true);
+          setTimeout(() => setWasRestored(false), 5000);
           hasInitialized.current = true;
+          setApiInitError(null);
+          return;
         }
+      } catch (e) {
+        if (!cancelled) setApiInitError(e instanceof Error ? e.message : "Failed to load attempt");
       }
-      
-      checkForSavedState();
+      if (cancelled) return;
+      // No in-progress: try IndexedDB then pre-start
+      try {
+        const { getExamState } = await import("@/lib/indexedDb");
+        const savedState = await getExamState(clientAttemptId);
+        if (cancelled) return;
+        if (savedState && savedState.examId === id && savedState.exam && savedState.questions?.length) {
+          dispatch(startExam({ exam: savedState.exam, questions: savedState.questions }));
+          const now = Date.now();
+          const downtime = Math.floor((now - savedState.lastSeenAt) / 1000);
+          const gracePeriod = 30;
+          let restoredTime = savedState.remainingTime;
+          if (downtime > gracePeriod) restoredTime = Math.max(0, savedState.remainingTime - (downtime - gracePeriod));
+          setTimeout(() => {
+            dispatch(restoreState({
+              remainingTime: restoredTime,
+              currentQuestionIndex: Math.min(savedState.currentQuestionIndex, savedState.questions.length - 1),
+            }));
+          }, 100);
+          setWasRestored(true);
+          setTimeout(() => setWasRestored(false), 5000);
+          hasInitialized.current = true;
+          return;
+        }
+      } catch {
+        // ignore
+      }
+      const exam = allExams.find((e) => e.id === id);
+      if (exam) setPreStartExam(exam);
+      else setApiInitError("Exam not found. Start from your dashboard.");
+    })();
+    return () => { cancelled = true; };
+  }, [id, examStatus, accessToken, dispatch, allExams, clientAttemptId]);
+
+  // ── Non-API: init from Redux (no token or already have preStartExam) ─
+  useEffect(() => {
+    if (examStatus !== "idle" || !id || accessToken || hasInitialized.current) return;
+    const exam = allExams.find((e) => e.id === id);
+    const examQuestions = allQuestions.filter((q) => q.examId === id);
+    if (exam && examQuestions.length > 0) {
+      const seed = `${user?.id || "anon"}-${id}`;
+      dispatch(startExam({ exam, questions: seededShuffle(examQuestions, seed) }));
+      hasInitialized.current = true;
     }
-  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id, attemptId]);
+  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id, accessToken]);
 
   // ── Timer persistence hook (crash/refresh recovery) ───────
   const { clearState: clearExamPersistence } = useExamPersistence({
-    attemptId,
+    attemptId: effectiveAttemptId,
     remainingTime: timeRemaining,
     currentQuestionIndex,
     examId: id || "",
@@ -212,22 +284,6 @@ const TakeExam = () => {
       }
     }, [dispatch, examStatus]),
   });
-
-  // Initialize exam from Redux data store (instructor-created exams)
-  // Uses seed-based deterministic shuffle for fairness
-  useEffect(() => {
-    if (examStatus === "idle" && id) {
-      const exam = allExams.find((e) => e.id === id);
-      const examQuestions = allQuestions.filter((q) => q.examId === id);
-      if (exam && examQuestions.length > 0) {
-        // Deterministic shuffle: same student+exam always gets same order
-        const seed = `${user?.id || "anon"}-${id}`;
-        const shuffled = seededShuffle(examQuestions, seed);
-        dispatch(startExam({ exam, questions: shuffled }));
-        hasInitialized.current = true;
-      }
-    }
-  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id]);
 
   // Auto-start exam immediately when camera/mic permissions are granted AND fullscreen is ready
   // Show fullscreen confirmation modal after permissions granted
@@ -447,12 +503,90 @@ const TakeExam = () => {
     );
   }
 
+  // Pre-start (API): exam from list, need to start attempt after camera
+  if (preStartExam && !currentExam) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-6">
+        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="max-w-lg w-full">
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl gradient-primary mb-4">
+              <Video className="h-8 w-8 text-primary-foreground" />
+            </div>
+            <h1 className="text-2xl font-bold text-foreground mb-2">Before you start</h1>
+            <p className="text-muted-foreground">Camera and microphone are required for this exam.</p>
+          </div>
+          <div className="card-premium p-6 rounded-2xl mb-6">
+            <h3 className="font-semibold text-foreground mb-4 flex items-center gap-2">
+              <Shield className="h-5 w-5 text-primary" />
+              {preStartExam.title}
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-sm mb-6">
+              <div className="p-3 rounded-lg bg-muted/50">
+                <p className="text-muted-foreground text-xs">Duration</p>
+                <p className="font-medium text-foreground">{preStartExam.duration} min</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/50">
+                <p className="text-muted-foreground text-xs">Questions</p>
+                <p className="font-medium text-foreground">{preStartExam.totalQuestions}</p>
+              </div>
+            </div>
+            {apiInitError && (
+              <p className="text-sm text-destructive mb-4">{apiInitError}</p>
+            )}
+            <Button
+              disabled={startingAttempt}
+              className="w-full gradient-primary text-primary-foreground border-0 h-11"
+              onClick={async () => {
+                if (!accessToken || !id) return;
+                const granted = await requestPermission();
+                if (!granted) return;
+                setStartingAttempt(true);
+                try {
+                  const attempt = await attemptsApi.startAttempt(accessToken, id);
+                  setBackendAttemptId(attempt.id);
+                  const qList = await attemptsApi.getAttemptQuestions(accessToken, attempt.id);
+                  const mappedQuestions = mapAttemptQuestionsToQuestions(qList, attempt.examId);
+                  const exam = attemptToExam(attempt);
+                  dispatch(startExam({ exam, questions: mappedQuestions }));
+                  setProctoringReady(true);
+                  setPreStartExam(null);
+                } catch (e) {
+                  setApiInitError(e instanceof Error ? e.message : "Failed to start exam");
+                } finally {
+                  setStartingAttempt(false);
+                }
+              }}
+            >
+              {startingAttempt ? (
+                <>Starting exam...</>
+              ) : (
+                <>
+                  <Camera className="h-4 w-4 mr-2" />
+                  Enable Camera & Microphone
+                </>
+              )}
+            </Button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
   if (!currentExam || questions.length === 0) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
-          <div className="w-12 h-12 border-4 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-muted-foreground">Loading exam...</p>
+          {apiInitError ? (
+            <>
+              <p className="text-muted-foreground mb-4">{apiInitError}</p>
+              <Button variant="outline" onClick={() => navigate("/student/dashboard")}>Back to dashboard</Button>
+            </>
+          ) : (
+            <>
+              <div className="w-12 h-12 border-4 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-4" />
+              <p className="text-muted-foreground">Loading exam...</p>
+            </>
+          )}
         </div>
       </div>
     );
@@ -468,25 +602,41 @@ const TakeExam = () => {
 
   // ── Answer handler: IndexedDB first, then Redux ───────────
   const handleSelectAnswer = (answer: string | number) => {
-    // 1. Update Redux state immediately (UI responsiveness)
     dispatch(selectAnswer({ questionId: currentQuestion.id, answer }));
-    // 2. Persist to IndexedDB (source of truth)
     persistAnswer(currentQuestion.id, answer);
-    // 3. Show saving indicator briefly
     dispatch(setSaveStatus("saving"));
+    if (backendAttemptId && accessToken) {
+      const v = (answerVersionRef.current[currentQuestion.id] ?? 0) + 1;
+      answerVersionRef.current[currentQuestion.id] = v;
+      attemptsApi
+        .saveAnswer(accessToken, backendAttemptId, {
+          questionId: currentQuestion.id,
+          version: v,
+          answerText: typeof answer === "string" ? answer : String(answer),
+          answerData: typeof answer === "number" ? answer : undefined,
+        })
+        .catch(() => {});
+    }
     setTimeout(() => {
       dispatch(setSaveStatus(navigator.onLine ? "saved" : "offline"));
     }, 500);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (backendAttemptId && accessToken) {
+      try {
+        await attemptsApi.submitAttempt(accessToken, backendAttemptId);
+      } catch (e) {
+        // Still mark as submitted locally; instructor can review
+      }
+      clearExamPersistence();
+      dispatch(submitExam());
+      return;
+    }
     if (currentExam && user) {
-      // Auto-grade MCQ/true-false only; essays flagged for manual review
       const { autoScore, totalPoints, hasManualQuestions } = autoGradeAttempt(questions, answers);
-
       const submissionAttemptId = crypto.randomUUID();
       const now = new Date().toISOString();
-
       dispatch(addExamAttempt({
         id: submissionAttemptId,
         examId: currentExam.id,
@@ -499,8 +649,6 @@ const TakeExam = () => {
         txHash: `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
         gradingStatus: hasManualQuestions ? "pending-review" : "auto-graded",
       }));
-
-      // Audit: session start event
       dispatch(addAuditEvent({
         id: crypto.randomUUID(),
         attemptId: submissionAttemptId,
@@ -510,8 +658,6 @@ const TakeExam = () => {
         details: "Exam session started",
         hash: generateEventHash(`start-${submissionAttemptId}`),
       }));
-
-      // Audit: answer summary events
       const mcqCount = questions.filter((q) => q.type === "mcq" || q.type === "true-false").length;
       const essayCount = questions.filter((q) => q.type === "essay" || q.type === "others").length;
       dispatch(addAuditEvent({
@@ -520,25 +666,20 @@ const TakeExam = () => {
         studentId: user.id,
         type: "answer",
         timestamp: now,
-        details: `${mcqCount} objective questions auto-graded (${autoScore}/${totalPoints - (essayCount > 0 ? questions.filter(q => q.type === "essay" || q.type === "others").reduce((s, q) => s + q.points, 0) : 0)} pts)${essayCount > 0 ? `, ${essayCount} essay(s) pending manual review` : ""}`,
+        details: `${mcqCount} objective questions auto-graded${essayCount > 0 ? `, ${essayCount} essay(s) pending manual review` : ""}`,
         hash: generateEventHash(`answers-${submissionAttemptId}`),
       }));
-
-      // Audit: submission event
       dispatch(addAuditEvent({
         id: crypto.randomUUID(),
         attemptId: submissionAttemptId,
         studentId: user.id,
         type: "submit",
         timestamp: now,
-        details: `Exam submitted — ${Object.keys(answers).length}/${questions.length} answered${hasManualQuestions ? " (essays pending manual review)" : " (fully auto-graded)"}`,
+        details: `Exam submitted — ${Object.keys(answers).length}/${questions.length} answered`,
         hash: generateEventHash(`submit-${submissionAttemptId}`),
       }));
-
-      // Clear persisted exam state after submission
       clearExamPersistence();
     }
-
     dispatch(submitExam());
   };
 

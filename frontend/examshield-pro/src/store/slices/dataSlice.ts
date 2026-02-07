@@ -36,6 +36,9 @@ const dataSlice = createSlice({
     setExams(state, action: PayloadAction<Exam[]>) {
       state.exams = action.payload;
     },
+    setExamAttempts(state, action: PayloadAction<ExamAttempt[]>) {
+      state.examAttempts = action.payload;
+    },
     addExam(state, action: PayloadAction<Exam>) {
       state.exams.push(action.payload);
     },
@@ -146,6 +149,7 @@ const dataSlice = createSlice({
 
 export const {
   setExams,
+  setExamAttempts,
   addExam, updateExam, deleteExam, archiveExam, duplicateExam,
   addQuestion, updateQuestion, deleteQuestion, duplicateQuestion,
   addIntegrityAlert, dismissAlert, addExamAttempt, updateAttemptGrading, addAuditEvent,
