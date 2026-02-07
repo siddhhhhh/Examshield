@@ -7,6 +7,7 @@ import { API_PREFIX } from './constants.js';
 import { getRedis } from './db/redis.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFoundHandler } from './middlewares/notFoundHandler.js';
+import { requestIdMiddleware } from './middlewares/requestId.middleware.js';
 import userRoutes from './routes/userRoutes.js';
 import authRoutes from './routes/auth.routes.js';
 
@@ -14,6 +15,9 @@ import authRoutes from './routes/auth.routes.js';
 dotenv.config();
 
 const app = express();
+
+// Request id for logging (Part 1)
+app.use(requestIdMiddleware);
 
 // Security middleware
 app.use(helmet());
@@ -57,10 +61,37 @@ import answerRoutes from "./routes/answer.routes.js";
 
 app.use("/api/attempts", attemptRoutes);
 app.use("/api/answers", answerRoutes);
+import questionBankRoutes from './routes/questionBank.routes.js';
+import questionRoutes from './routes/question.routes.js';
+import examRoutes from './routes/exam.routes.js';
+import accommodationRoutes from './routes/accommodation.routes.js';
+import gradingRoutes from './routes/grading.routes.js';
+import violationRoutes from "./routes/violation.routes.js";
+import geminiRoutes from "./routes/gemini.routes.js";
 
+
+
+// ---- AI (Gemini) - instructor only ----
+app.use(`${API_PREFIX}/ai`, geminiRoutes);
+
+// ---- Part 2 routes (exam taking, sync, integrity) ----
+app.use(`${API_PREFIX}/attempts`, attemptRoutes);
+app.use(`${API_PREFIX}/exams`, examRoutes);
+app.use(`${API_PREFIX}/violations`, violationRoutes);
+
+// Backward compat (legacy paths)
+app.use("/api/attempts", attemptRoutes);
+app.use("/api/answers", answerRoutes);
 // API routes
 app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/users`, userRoutes);
+
+// ---- Part 1 routes ----
+app.use(`${API_PREFIX}/question-banks`, questionBankRoutes);
+app.use(`${API_PREFIX}/questions`, questionRoutes);
+app.use(`${API_PREFIX}/exams`, examRoutes);
+app.use(`${API_PREFIX}/accommodations`, accommodationRoutes);
+app.use(API_PREFIX, gradingRoutes);
 
 // 404 handler
 app.use(notFoundHandler);

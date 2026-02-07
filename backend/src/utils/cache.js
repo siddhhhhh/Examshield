@@ -1,5 +1,5 @@
 import { getRedis } from '../db/redis.js';
-import { CACHE_TTL_SECONDS } from '../constants.js';
+import { CACHE_TTL_SECONDS, HEARTBEAT_TTL_SEC } from '../constants.js';
 
 /**
  * Get a JSON value from Redis cache. Returns null if missing or Redis disabled.
@@ -61,4 +61,31 @@ export async function cacheDel(...keys) {
  */
 export function cacheKey(prefix, id) {
   return `${prefix}:${id}`;
+}
+
+/**
+ * Set last-seen heartbeat for an attempt (Part 2). No-op if Redis disabled.
+ * @param {string} attemptId
+ */
+export async function setHeartbeat(attemptId) {
+  await cacheSet(
+    cacheKey('last_seen', attemptId),
+    { at: new Date().toISOString() },
+    HEARTBEAT_TTL_SEC
+  );
+}
+
+/**
+ * Invalidate attempt-related cache keys after submit/auto-submit.
+ * @param {string} attemptId
+ * @param {string} examId
+ * @param {string} studentId
+ */
+export async function invalidateAttemptCaches(attemptId, examId, studentId) {
+  const keys = [
+    cacheKey('attempt_questions', attemptId),
+    cacheKey('attempt_time', attemptId),
+    cacheKey('in_progress_attempt', `${studentId}:${examId}`),
+  ];
+  await cacheDel(...keys);
 }
