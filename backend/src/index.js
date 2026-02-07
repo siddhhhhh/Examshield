@@ -4,6 +4,28 @@ import { PORT, NODE_ENV } from './constants.js';
 import { connectDatabase, disconnectDatabase } from './db/connection.js';
 import { connectRedis, disconnectRedis } from './db/redis.js';
 
+// Part 1: Environment validation at startup
+const requiredEnvVars = ['DATABASE_URL', 'JWT_SECRET'];
+const optionalButRecommended = ['REFRESH_TOKEN_SECRET'];
+if (NODE_ENV === 'production') {
+  const redisRequired = process.env.REDIS_URL || process.env.REDIS_HOST;
+  if (!redisRequired) {
+    console.error('❌ In production REDIS_URL or REDIS_HOST is required.');
+    process.exit(1);
+  }
+}
+for (const key of requiredEnvVars) {
+  if (!process.env[key]?.trim()) {
+    console.error(`❌ Missing required environment variable: ${key}`);
+    process.exit(1);
+  }
+}
+for (const key of optionalButRecommended) {
+  if (!process.env[key]?.trim()) {
+    console.warn(`⚠️ Optional env var not set: ${key} (recommended for refresh tokens)`);
+  }
+}
+
 let server = null;
 
 const startServer = async () => {

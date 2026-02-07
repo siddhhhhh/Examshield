@@ -9,7 +9,11 @@
     { "key": "accessToken", "value": "" },
     { "key": "userId", "value": "" },
     { "key": "examId", "value": "" },
-    { "key": "attemptId", "value": "" }
+    { "key": "attemptId", "value": "" },
+    { "key": "questionBankId", "value": "" },
+    { "key": "questionId", "value": "" },
+    { "key": "accommodationId", "value": "" },
+    { "key": "answerId", "value": "" }
   ],
   "item": [
     {
@@ -183,6 +187,64 @@
       ]
     },
     {
+      "name": "Part 1 - Question Banks",
+      "item": [
+        { "name": "List question banks", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/question-banks" } },
+        { "name": "Create question bank", "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) {", "  const d = (pm.response.json().data || pm.response.json());", "  if (d.id) pm.collectionVariables.set('questionBankId', d.id);", "}"], "type": "text/javascript" } }], "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Math 101\",\n  \"description\": \"Algebra and calculus\"\n}" }, "url": "{{baseUrl}}/api/v1/question-banks" } },
+        { "name": "Get question bank", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/question-banks/{{questionBankId}}" } },
+        { "name": "Update question bank", "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Math 101 Updated\",\n  \"isPublished\": true\n}" }, "url": "{{baseUrl}}/api/v1/question-banks/{{questionBankId}}" } },
+        { "name": "List questions in bank", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/question-banks/{{questionBankId}}/questions?page=1&limit=20" } },
+        { "name": "Delete question bank", "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/question-banks/{{questionBankId}}" } }
+      ]
+    },
+    {
+      "name": "Part 1 - Questions",
+      "item": [
+        { "name": "List questions", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/questions?questionBankId={{questionBankId}}&page=1&limit=20" } },
+        { "name": "Create question", "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) {", "  const d = (pm.response.json().data || pm.response.json());", "  if (d.id) pm.collectionVariables.set('questionId', d.id);", "}"], "type": "text/javascript" } }], "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"questionBankId\": \"{{questionBankId}}\",\n  \"questionText\": \"What is 2 + 2?\",\n  \"questionType\": \"multiple_choice\",\n  \"difficultyLevel\": 1,\n  \"points\": 2,\n  \"options\": [\"3\", \"4\", \"5\", \"6\"],\n  \"correctAnswer\": \"4\"\n}" }, "url": "{{baseUrl}}/api/v1/questions" } },
+        { "name": "Get question", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/questions/{{questionId}}" } },
+        { "name": "Update question", "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"questionText\": \"What is 2 + 2? (updated)\",\n  \"points\": 3\n}" }, "url": "{{baseUrl}}/api/v1/questions/{{questionId}}" } },
+        { "name": "Delete question", "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/questions/{{questionId}}" } }
+      ]
+    },
+    {
+      "name": "Part 1 - Exams",
+      "item": [
+        { "name": "List exams", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams" } },
+        { "name": "Create exam", "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) {", "  const d = (pm.response.json().data || pm.response.json());", "  if (d.id) pm.collectionVariables.set('examId', d.id);", "}"], "type": "text/javascript" } }], "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"title\": \"Midterm Exam\",\n  \"description\": \"Chapters 1-5\",\n  \"durationMinutes\": 60,\n  \"startTime\": \"2026-03-01T09:00:00.000Z\",\n  \"endTime\": \"2026-03-01T17:00:00.000Z\",\n  \"gracePeriodMinutes\": 5,\n  \"randomizeQuestions\": true,\n  \"randomizeOptions\": true,\n  \"passingScore\": 60,\n  \"maxAttempts\": 2\n}" }, "url": "{{baseUrl}}/api/v1/exams" } },
+        { "name": "Get exam", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}" } },
+        { "name": "Update exam / Publish", "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"title\": \"Midterm Exam (Updated)\",\n  \"isPublished\": true\n}" }, "url": "{{baseUrl}}/api/v1/exams/{{examId}}" } },
+        { "name": "List exam questions", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}/questions" } },
+        { "name": "Attach questions to exam", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "[\n  { \"questionId\": \"{{questionId}}\", \"orderIndex\": 0, \"pointsOverride\": 2 }\n]" }, "url": "{{baseUrl}}/api/v1/exams/{{examId}}/questions" } },
+        { "name": "Delete exam", "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}" } }
+      ]
+    },
+    {
+      "name": "Part 1 - Accommodations",
+      "item": [
+        { "name": "Request accommodation (student)", "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) {", "  const d = (pm.response.json().data || pm.response.json());", "  if (d.id) pm.collectionVariables.set('accommodationId', d.id);", "}"], "type": "text/javascript" } }], "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"accommodationType\": \"extra_time\",\n  \"timeExtensionMinutes\": 30,\n  \"specialRequirements\": {}\n}" }, "url": "{{baseUrl}}/api/v1/exams/{{examId}}/accommodations" } },
+        { "name": "List my accommodations", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/accommodations" } },
+        { "name": "List exam accommodations (admin)", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}/accommodations" } },
+        { "name": "Approve accommodation", "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"status\": \"approved\",\n  \"notes\": \"Approved for 30 min extra\"\n}" }, "url": "{{baseUrl}}/api/v1/accommodations/{{accommodationId}}" } }
+      ]
+    },
+    {
+      "name": "Part 1 - Grading & Results",
+      "item": [
+        { "name": "Get attempt result", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/attempts/{{attemptId}}/result" } },
+        { "name": "Trigger auto-grade", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/attempts/{{attemptId}}/grade" } },
+        { "name": "Manual grade answer", "request": { "method": "PATCH", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Authorization", "value": "Bearer {{accessToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"pointsAwarded\": 5,\n  \"feedback\": \"Good explanation.\",\n  \"isCorrect\": true\n}" }, "url": "{{baseUrl}}/api/v1/answers/{{answerId}}" } }
+      ]
+    },
+    {
+      "name": "Part 1 - Reporting",
+      "item": [
+        { "name": "Exam statistics", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}/statistics" } },
+        { "name": "Question statistics", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}/question-statistics" } },
+        { "name": "Student score list", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/exams/{{examId}}/scores" } }
+      ]
+    },
+    {
       "name": "Attempts",
       "item": [
         {
@@ -205,7 +267,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
-            "url": "{{baseUrl}}/api/attempts/{{examId}}/start"
+            "url": "{{baseUrl}}/api/v1/attempts/{{examId}}/start"
           }
         },
         {
@@ -213,7 +275,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
-            "url": "{{baseUrl}}/api/attempts/{{attemptId}}/submit"
+            "url": "{{baseUrl}}/api/v1/attempts/{{attemptId}}/submit"
           }
         }
       ]
@@ -223,6 +285,21 @@
       "item": [
         {
           "name": "Save answer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const j = pm.response.json();",
+                  "  const d = j.data || j;",
+                  "  if (d.id) pm.collectionVariables.set('answerId', d.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -231,9 +308,9 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"attemptId\": \"{{attemptId}}\",\n  \"questionId\": \"REPLACE_WITH_QUESTION_UUID\",\n  \"answerText\": \"My answer\",\n  \"answerData\": null,\n  \"version\": 1\n}"
+              "raw": "{\n  \"attemptId\": \"{{attemptId}}\",\n  \"questionId\": \"{{questionId}}\",\n  \"answerText\": \"My answer\",\n  \"answerData\": { \"value\": \"4\" },\n  \"version\": 1\n}"
             },
-            "url": "{{baseUrl}}/api/answers"
+            "url": "{{baseUrl}}/api/v1/answers"
           }
         }
       ]
