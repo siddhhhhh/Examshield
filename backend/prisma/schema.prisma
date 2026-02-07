@@ -1,6 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -10,13 +7,374 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Example User model - customize as needed
+
+
+enum UserRole {
+  student
+  instructor
+  admin
+}
+
+enum QuestionType {
+  multiple_choice
+  true_false
+  short_answer
+  essay
+  code
+}
+
+enum AttemptStatus {
+  not_started
+  in_progress
+  submitted
+  auto_submitted
+  flagged
+  graded
+}
+
+enum SyncStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+enum AccommodationStatus {
+  pending
+  approved
+  denied
+}
+
+enum Severity {
+  low
+  medium
+  high
+  critical
+}
+
+
+
 model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  name      String?
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  role         UserRole
+  isActive     Boolean  @default(true)
+  refreshToken String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@map("users")
+  studentProfile StudentProfile?
+  questionBanks  QuestionBank[]
+  examsCreated   Exam[]
+  examAttempts   ExamAttempt[]
+  reviews        IntegrityViolation[] @relation("Reviewer")
+  accommodationRequests AccommodationRequest[]
+  accommodationRequestsApproved AccommodationRequest[] @relation("AccommodationApprover")
+
+  @@index([role])
 }
+
+model StudentProfile {
+  id        String @id @default(uuid())
+  userId    String @unique
+  studentId String @unique
+
+  accessibilityAccommodations Json @default("{}")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+
+
+model QuestionBank {
+  id          String @id @default(uuid())
+  name        String
+  description String?
+  createdById String
+  isPublished Boolean @default(false)
+
+  createdBy User @relation(fields: [createdById], references: [id])
+  questions Questions[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Questions {
+  id              String @id @default(uuid())
+  questionBankId  String
+  questionText    String
+  questionType    QuestionType
+  difficultyLevel Int?
+  points          Decimal @default(1.0)
+  options         Json?
+  correctAnswer   Json?
+  metadata        Json @default("{}")
+
+  questionBank QuestionBank @relation(fields: [questionBankId], references: [id], onDelete: Cascade)
+  examLinks    ExamQuestion[]
+  answers      StudentAnswer[]
+  questionStatistics QuestionStatistics[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+
+
+model Exam {
+  id                     String @id @default(uuid())
+  title                  String
+  description            String?
+  createdById            String
+  durationMinutes        Int
+  startTime              DateTime
+  endTime                DateTime
+  gracePeriodMinutes     Int     @default(5)
+  isPublished             Boolean @default(false)
+  randomizeQuestions     Boolean @default(true)
+  randomizeOptions       Boolean @default(true)
+  passingScore           Decimal?
+  maxAttempts            Int @default(1)
+  settings               Json @default("{}")
+
+  createdBy User @relation(fields: [createdById], references: [id])
+  questions ExamQuestion[]
+  attempts  ExamAttempt[]
+  statistics ExamStatistics?
+  questionStatistics QuestionStatistics[]
+  accommodationRequests AccommodationRequest[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([startTime])
+}
+
+model ExamQuestion {
+  id          String @id @default(uuid())
+  examId      String
+  questionId  String
+  orderIndex  Int
+  pointsOverride Decimal?
+
+  exam     Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  question Questions @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, questionId])
+}
+
+
+model ExamAttempt {
+  id          String @id @default(uuid())
+  examId      String
+  studentId   String
+  attemptNumber Int @default(1)
+  status      AttemptStatus @default(not_started)
+
+  serverStartTime  DateTime?
+  serverEndTime    DateTime?
+  serverSubmitTime DateTime?
+  allocatedDurationMinutes Int
+  timeExtensionsMinutes Int @default(0)
+
+  lastCheckpointTime DateTime?
+  checkpointData     Json @default("{}")
+
+  score      Decimal?
+  maxScore   Decimal?
+  percentage Decimal?
+
+  integrityFlags Json @default("[]")
+  tamperDetected Boolean @default(false)
+
+  exam    Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  answers     StudentAnswer[]
+  auditLogs   AuditLog[]
+  syncQueue   SyncQueue[]
+  connections ConnectionEvent[]
+  violations  IntegrityViolation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([examId, studentId, attemptNumber])
+}
+
+
+
+model StudentAnswer {
+  id         String @id @default(uuid())
+  attemptId  String
+  questionId String
+
+  answerText String?
+  answerData Json?
+  version    Int @default(1)
+
+  savedAtClient   DateTime?
+  syncedAtServer  DateTime @default(now())
+  isFinal         Boolean @default(false)
+
+  isCorrect      Boolean?
+  pointsAwarded  Decimal?
+  feedback       String?
+
+  attempt  ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Questions   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([attemptId, questionId, version(sort: Desc)])
+}
+
+
+model AuditLog {
+  id            String @id @default(uuid())
+  attemptId     String
+  eventType     String
+  eventData     Json
+  clientTimestamp DateTime?
+  serverTimestamp DateTime @default(now())
+  ipAddress     String?
+  userAgent     String?
+  previousLogHash String?
+  logHash       String
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([attemptId, serverTimestamp])
+}
+
+model SyncQueue {
+  id          String @id @default(uuid())
+  attemptId   String
+  operationType String
+  payload     Json
+  clientTimestamp DateTime
+  retryCount  Int @default(0)
+  status      SyncStatus @default(pending)
+  errorMessage String?
+  processedAt DateTime?
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+model ConnectionEvent {
+  id           String @id @default(uuid())
+  attemptId    String
+  eventType    String
+  disconnectedAt DateTime?
+  reconnectedAt  DateTime?
+  durationSeconds Int?
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+}
+
+
+
+model IntegrityViolation {
+  id          String @id @default(uuid())
+  attemptId   String
+  violationType String
+  severity    Severity
+  details     Json
+  autoDetected Boolean @default(true)
+  reviewed    Boolean @default(false)
+  reviewedById String?
+  reviewedAt  DateTime?
+  actionTaken String?
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  reviewer User? @relation("Reviewer", fields: [reviewedById], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+
+
+model ExamStatistics {
+  id                String @id @default(uuid())
+  examId            String @unique
+  totalAttempts     Int @default(0)
+  completedAttempts Int @default(0)
+  averageScore      Decimal?
+  medianScore       Decimal?
+  passRate          Decimal?
+  syncFailures      Int @default(0)
+  integrityFlags    Int @default(0)
+
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model QuestionStatistics {
+  id String @id @default(uuid())
+
+  questionId String
+  examId     String?
+
+  totalAttempts      Int @default(0)
+  correctAttempts    Int @default(0)
+  averageTimeSeconds Int?
+  difficultyIndex    Decimal?
+  discriminationIndex Decimal?
+
+  lastCalculatedAt DateTime @default(now())
+
+  question Questions @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  exam     Exam?     @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([questionId, examId])
+}
+
+model AccommodationRequest {
+  id String @id @default(uuid())
+
+  studentId String
+  examId    String
+
+  accommodationType String
+  timeExtensionMinutes Int @default(0)
+  specialRequirements Json @default("{}")
+
+  status AccommodationStatus @default(pending)
+
+  approvedById String?
+  approvedAt   DateTime?
+  notes        String?
+
+  student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  exam    Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+  approvedBy User? @relation("AccommodationApprover", fields: [approvedById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+}
+
+
