@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,13 +10,14 @@ import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
 import {
   ChevronRight, ChevronLeft, Check, FileText, Settings,
-  BookOpen, Eye, Clock, AlertCircle, Sparkles,
+  BookOpen, Eye, Clock, AlertCircle, Sparkles, Loader2,
 } from "lucide-react";
-import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
-import { addExam, addQuestion } from "@/store/slices/dataSlice";
+import { useAppSelector } from "@/hooks/useAppDispatch";
 import { useNavigate } from "react-router-dom";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
+import type { ApiQuestion, ApiQuestionBank } from "@/lib/api";
+import * as api from "@/lib/api";
 
 const steps = [
   { id: 1, label: "Basic Info", icon: FileText },
@@ -25,11 +26,17 @@ const steps = [
   { id: 4, label: "Review", icon: Eye },
 ];
 
+function difficultyLabel(level: number | null): "easy" | "medium" | "hard" {
+  if (level == null) return "medium";
+  if (level <= 1) return "easy";
+  if (level >= 3) return "hard";
+  return "medium";
+}
+
 const ExamBuilder = () => {
   const navigate = useNavigate();
-  const dispatch = useAppDispatch();
-  const { questions: allQuestions } = useAppSelector((s) => s.data);
-  const { user } = useAppSelector((s) => s.auth);
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
+  const { questions: mockQuestions } = useAppSelector((s) => s.data);
 
   const [currentStep, setCurrentStep] = useState(1);
   const [formData, setFormData] = useState({
@@ -45,7 +52,49 @@ const ExamBuilder = () => {
     gracePeriod: 5,
   });
 
+  const [questionBanks, setQuestionBanks] = useState<ApiQuestionBank[]>([]);
+  const [selectedBankId, setSelectedBankId] = useState<string>("");
+  const [apiQuestions, setApiQuestions] = useState<ApiQuestion[]>([]);
+  const [questionsLoading, setQuestionsLoading] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+
   const progress = (currentStep / steps.length) * 100;
+
+  const fetchBanks = useCallback(async () => {
+    if (!accessToken) return;
+    try {
+      const list = await api.listQuestionBanks(accessToken);
+      setQuestionBanks(list);
+    } catch {
+      setQuestionBanks([]);
+    }
+  }, [accessToken]);
+
+  const fetchQuestions = useCallback(async () => {
+    if (!accessToken) return;
+    setQuestionsLoading(true);
+    try {
+      if (selectedBankId) {
+        const res = await api.listQuestionsInBank(accessToken, selectedBankId, { limit: 100 });
+        setApiQuestions(res.questions);
+      } else {
+        const res = await api.listQuestions(accessToken, { limit: 100 });
+        setApiQuestions(res.questions);
+      }
+    } catch {
+      setApiQuestions([]);
+    } finally {
+      setQuestionsLoading(false);
+    }
+  }, [accessToken, selectedBankId]);
+
+  useEffect(() => {
+    void fetchBanks();
+  }, [fetchBanks]);
+
+  useEffect(() => {
+    if (currentStep === 2) void fetchQuestions();
+  }, [currentStep, fetchQuestions]);
 
   const toggleQuestion = (id: string) => {
     setFormData((prev) => ({
@@ -56,11 +105,27 @@ const ExamBuilder = () => {
     }));
   };
 
-  const difficultyColor = {
+  const difficultyColor: Record<string, string> = {
     easy: "bg-success/10 text-success border-success/30",
     medium: "bg-accent/10 text-accent border-accent/30",
     hard: "bg-destructive/10 text-destructive border-destructive/30",
   };
+
+  const allQuestions: { id: string; text: string; difficulty: "easy" | "medium" | "hard"; type: string; points: number }[] = accessToken
+    ? apiQuestions.map((q) => ({
+        id: q.id,
+        text: q.questionText,
+        difficulty: difficultyLabel(q.difficultyLevel),
+        type: q.questionType,
+        points: Number(q.points),
+      }))
+    : mockQuestions.map((q) => ({
+        id: q.id,
+        text: q.text,
+        difficulty: q.difficulty,
+        type: q.type,
+        points: q.points,
+      }));
 
   const difficultyCount = {
     easy: allQuestions.filter((q) => formData.selectedQuestions.includes(q.id) && q.difficulty === "easy").length,
@@ -69,38 +134,47 @@ const ExamBuilder = () => {
   };
   const totalSelected = formData.selectedQuestions.length;
 
-  const handlePublish = () => {
-    const newId = crypto.randomUUID();
-    const newExam = {
-      id: newId,
-      title: formData.title || "Untitled Exam",
-      description: formData.description,
-      courseCode: formData.courseCode || "GEN100",
-      duration: formData.duration,
-      totalQuestions: totalSelected,
-      status: "upcoming" as const,
-      date: formData.date ? new Date(formData.date).toISOString() : new Date().toISOString(),
-      instructorId: user?.id || "instructor-1",
-    };
-    dispatch(addExam(newExam));
-
-    // Clone selected questions and link them to the new exam
-    formData.selectedQuestions.forEach((qId) => {
-      const original = allQuestions.find((q) => q.id === qId);
-      if (original) {
-        dispatch(addQuestion({
-          ...original,
-          id: crypto.randomUUID(),
-          examId: newId,
-        }));
+  const handlePublish = async () => {
+    if (!accessToken) {
+      toast({ title: "Sign in required", variant: "destructive" });
+      return;
+    }
+    const startTime = formData.date ? new Date(formData.date).toISOString() : new Date().toISOString();
+    const endTime = new Date(new Date(startTime).getTime() + formData.duration * 60 * 1000).toISOString();
+    setPublishing(true);
+    try {
+      const created = await api.createExam(accessToken, {
+        title: formData.title || "Untitled Exam",
+        description: formData.description || undefined,
+        durationMinutes: formData.duration,
+        startTime,
+        endTime,
+        gracePeriodMinutes: formData.gracePeriod,
+        randomizeQuestions: formData.randomizeQuestions,
+        randomizeOptions: formData.randomizeOptions,
+        settings: { courseCode: formData.courseCode || undefined },
+      });
+      if (formData.selectedQuestions.length > 0) {
+        await api.attachExamQuestions(
+          accessToken,
+          created.id,
+          formData.selectedQuestions.map((questionId, i) => ({ questionId, orderIndex: i }))
+        );
       }
-    });
-
-    toast({
-      title: "Exam published! 🎉",
-      description: `"${newExam.title}" with ${totalSelected} question${totalSelected !== 1 ? "s" : ""} is now available.`,
-    });
-    navigate("/instructor/exams");
+      toast({
+        title: "Exam created",
+        description: `"${created.title}" with ${totalSelected} question${totalSelected !== 1 ? "s" : ""} has been created.`,
+      });
+      navigate("/instructor/exams");
+    } catch (e) {
+      toast({
+        title: "Failed to create exam",
+        description: e instanceof Error ? e.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setPublishing(false);
+    }
   };
 
   return (
@@ -194,6 +268,23 @@ const ExamBuilder = () => {
 
             {currentStep === 2 && (
               <div className="space-y-4">
+                {accessToken && (
+                  <Card className="card-premium border-0">
+                    <CardContent className="p-4">
+                      <Label className="text-sm font-medium">Question bank</Label>
+                      <select
+                        value={selectedBankId}
+                        onChange={(e) => setSelectedBankId(e.target.value)}
+                        className="mt-2 w-full max-w-xs h-10 px-3 bg-background border border-input rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                      >
+                        <option value="">All questions</option>
+                        {questionBanks.map((b) => (
+                          <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    </CardContent>
+                  </Card>
+                )}
                 <Card className="card-premium border-0">
                   <CardContent className="p-4">
                     <div className="flex items-center justify-between mb-3">
@@ -222,39 +313,52 @@ const ExamBuilder = () => {
                 <Card className="card-premium border-0">
                   <CardHeader><CardTitle className="text-lg">Available Questions</CardTitle></CardHeader>
                   <CardContent className="space-y-2">
-                    {allQuestions.map((q, i) => {
-                      const isSelected = formData.selectedQuestions.includes(q.id);
-                      return (
-                        <motion.button
-                          key={q.id}
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: i * 0.03 }}
-                          onClick={() => toggleQuestion(q.id)}
-                          className={`w-full text-left p-4 rounded-xl border transition-all ${
-                            isSelected ? "border-primary bg-primary/5 shadow-sm" : "border-border bg-card hover:bg-muted/50"
-                          }`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center mt-0.5 shrink-0 transition-all ${
-                              isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
-                            }`}>
-                              {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm text-foreground line-clamp-2">{q.text}</p>
-                              <div className="flex items-center gap-2 mt-2">
-                                <Badge variant="outline" className={`text-xs ${difficultyColor[q.difficulty]}`}>{q.difficulty}</Badge>
-                                <Badge variant="outline" className="text-xs">{q.type.toUpperCase()}</Badge>
-                                <span className="text-xs text-muted-foreground">{q.points} pts</span>
+                    {questionsLoading ? (
+                      <div className="flex items-center justify-center py-8">
+                        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+                      </div>
+                    ) : (
+                      <>
+                        {allQuestions.map((q, i) => {
+                          const isSelected = formData.selectedQuestions.includes(q.id);
+                          return (
+                            <motion.button
+                              key={q.id}
+                              type="button"
+                              initial={{ opacity: 0, y: 10 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ delay: i * 0.03 }}
+                              onClick={() => toggleQuestion(q.id)}
+                              className={`w-full text-left p-4 rounded-xl border transition-all ${
+                                isSelected ? "border-primary bg-primary/5 shadow-sm" : "border-border bg-card hover:bg-muted/50"
+                              }`}
+                            >
+                              <div className="flex items-start gap-3">
+                                <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center mt-0.5 shrink-0 transition-all ${
+                                  isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
+                                }`}>
+                                  {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-sm text-foreground line-clamp-2">{q.text}</p>
+                                  <div className="flex items-center gap-2 mt-2">
+                                    <Badge variant="outline" className={`text-xs ${difficultyColor[q.difficulty]}`}>{q.difficulty}</Badge>
+                                    <Badge variant="outline" className="text-xs">{q.type.replace("_", " ").toUpperCase()}</Badge>
+                                    <span className="text-xs text-muted-foreground">{q.points} pts</span>
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          </div>
-                        </motion.button>
-                      );
-                    })}
-                    {allQuestions.length === 0 && (
-                      <p className="text-sm text-muted-foreground text-center py-8">No questions in the bank. Add some first.</p>
+                            </motion.button>
+                          );
+                        })}
+                        {allQuestions.length === 0 && (
+                          <p className="text-sm text-muted-foreground text-center py-8">
+                            {accessToken
+                              ? "No questions in this bank. Create a question bank and add questions first, or choose another bank."
+                              : "No questions in the bank. Add some first."}
+                          </p>
+                        )}
+                      </>
                     )}
                   </CardContent>
                 </Card>
@@ -385,8 +489,16 @@ const ExamBuilder = () => {
               Next Step <ChevronRight className="h-4 w-4 ml-2" />
             </Button>
           ) : (
-            <Button className="gradient-primary text-primary-foreground border-0 shadow-lg shadow-primary/20" onClick={handlePublish}>
-              <Sparkles className="h-4 w-4 mr-2" /> Publish Exam
+            <Button
+              className="gradient-primary text-primary-foreground border-0 shadow-lg shadow-primary/20"
+              onClick={() => void handlePublish()}
+              disabled={publishing}
+            >
+              {publishing ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Creating...</>
+              ) : (
+                <><Sparkles className="h-4 w-4 mr-2" /> Create Exam</>
+              )}
             </Button>
           )}
         </motion.div>

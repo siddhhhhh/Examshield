@@ -22,9 +22,17 @@ app.use(requestIdMiddleware);
 // Security middleware
 app.use(helmet());
 
-// CORS configuration
+// CORS configuration (with credentials: true, origin cannot be '*')
+const corsOrigin = process.env.CORS_ORIGIN;
+const defaultOrigins = [
+  'http://localhost:5173', 'http://localhost:3000', 'http://localhost:8080',
+  'http://127.0.0.1:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:8080',
+];
+const allowedOrigins = !corsOrigin || corsOrigin === '*'
+  ? defaultOrigins
+  : corsOrigin.split(',').map((o) => o.trim()).filter(Boolean);
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || '*',
+  origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
   credentials: true,
 }));
 

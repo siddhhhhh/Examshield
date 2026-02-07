@@ -33,6 +33,9 @@ const dataSlice = createSlice({
   initialState,
   reducers: {
     // ── Exams ──────────────────────────
+    setExams(state, action: PayloadAction<Exam[]>) {
+      state.exams = action.payload;
+    },
     addExam(state, action: PayloadAction<Exam>) {
       state.exams.push(action.payload);
     },
@@ -139,6 +142,7 @@ const dataSlice = createSlice({
 });
 
 export const {
+  setExams,
   addExam, updateExam, deleteExam, archiveExam, duplicateExam,
   addQuestion, updateQuestion, deleteQuestion, duplicateQuestion,
   dismissAlert, addExamAttempt, updateAttemptGrading, addAuditEvent,

@@ -2,22 +2,22 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import {
   Shield, Eye, EyeOff, ChevronRight, GraduationCap, BookOpen,
-  Award, User, Mail, Lock,
+  Award, User, Mail, Lock, Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useNavigate } from "react-router-dom";
-import { useAppDispatch } from "@/hooks/useAppDispatch";
-import { login } from "@/store/slices/authSlice";
-import { type UserRole, testimonials } from "@/data/mockData";
+import { useAppDispatch, useAppSelector } from "@/hooks/useAppDispatch";
+import { registerThunk } from "@/store/slices/authSlice";
+import { type UserRole } from "@/data/mockData";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { fadeInUp, staggerContainer, slideInRight } from "@/lib/animations";
 import { useToast } from "@/hooks/use-toast";
-
+import { Controller } from "react-hook-form";
 const registerSchema = z
   .object({
     name: z.string().trim().min(2, "Name must be at least 2 characters").max(100),
@@ -48,6 +48,7 @@ const Register = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const { toast } = useToast();
+  const { isLoading, error } = useAppSelector((s) => s.auth);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>("student");
@@ -55,25 +56,39 @@ const Register = () => {
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors },
   } = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
     defaultValues: { name: "", email: "", password: "", confirmPassword: "", agreeTerms: false },
   });
 
-  const onSubmit = (data: RegisterForm) => {
-    // Demo: log in immediately after registration
-    dispatch(login({ email: data.email, password: data.password, role: selectedRole }));
-    toast({
-      title: "Account created!",
-      description: `Welcome to ExamShield, ${data.name}. Redirecting to your dashboard…`,
-    });
-    const routes: Record<UserRole, string> = {
-      student: "/student/dashboard",
-      instructor: "/instructor/dashboard",
-      admin: "/admin/dashboard",
-    };
-    navigate(routes[selectedRole]);
+  const onSubmit = async (data: RegisterForm) => {
+    const parts = data.name.trim().split(/\s+/);
+    const firstName = parts[0] ?? "";
+    const lastName = parts.slice(1).join(" ") ?? "";
+    const result = await dispatch(
+      registerThunk({
+        firstName: firstName || "User",
+        lastName: lastName || "Name",
+        email: data.email,
+        password: data.password,
+        role: selectedRole,
+      })
+    );
+    if (registerThunk.fulfilled.match(result)) {
+      toast({
+        title: "Account created!",
+        description: `Welcome to ExamShield, ${result.payload.user.name}. Redirecting to your dashboard…`,
+      });
+      const role = result.payload.user.role;
+      const routes: Record<UserRole, string> = {
+        student: "/student/dashboard",
+        instructor: "/instructor/dashboard",
+        admin: "/admin/dashboard",
+      };
+      navigate(routes[role]);
+    }
   };
 
   return (
@@ -193,6 +208,16 @@ const Register = () => {
             ))}
           </motion.div>
 
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm"
+            >
+              {error}
+            </motion.div>
+          )}
+
           {/* Register Form */}
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <motion.div variants={slideInRight}>
@@ -285,7 +310,7 @@ const Register = () => {
             </motion.div>
 
             <motion.div variants={fadeInUp} className="flex items-start gap-2 pt-1">
-              <Checkbox id="terms" {...register("agreeTerms")} />
+              <Controller name="agreeTerms" control={control} render={({ field }) => (<Checkbox id="terms" checked={field.value} onCheckedChange={field.onChange}/>)}/>
               <Label htmlFor="terms" className="text-sm font-normal leading-snug">
                 I agree to the{" "}
                 <button type="button" className="text-primary hover:underline">Terms of Service</button>{" "}
@@ -300,27 +325,31 @@ const Register = () => {
             <motion.div variants={fadeInUp}>
               <Button
                 type="submit"
+                disabled={isLoading}
                 className="w-full gradient-primary text-primary-foreground border-0 h-11 shadow-lg shadow-primary/20"
                 size="lg"
               >
-                Create Account
-                <ChevronRight className="ml-1 h-4 w-4" />
+                {isLoading ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Creating account...
+                  </>
+                ) : (
+                  <>
+                    Create Account
+                    <ChevronRight className="ml-1 h-4 w-4" />
+                  </>
+                )}
               </Button>
             </motion.div>
           </form>
 
           <motion.p variants={fadeInUp} className="text-center text-sm text-muted-foreground mt-6">
             Already have an account?{" "}
-            <button onClick={() => navigate("/login")} className="text-primary hover:underline font-medium">
+            <button type="button" onClick={() => navigate("/login")} className="text-primary hover:underline font-medium">
               Sign in
             </button>
           </motion.p>
-
-          <motion.div variants={fadeInUp} className="mt-6 p-4 rounded-xl bg-muted/50 border border-border">
-            <p className="text-xs text-muted-foreground text-center">
-              <strong>Demo Mode:</strong> Select a role above and fill in the form to explore the dashboard.
-            </p>
-          </motion.div>
         </motion.div>
       </div>
     </div>

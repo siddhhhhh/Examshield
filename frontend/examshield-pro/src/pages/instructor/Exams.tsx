@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,28 +7,84 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Plus, Search, Eye, Edit, Archive, Copy, Trash2,
-  Clock, Users, FileText, Play, TrendingUp,
+  Plus, Search, Edit, Archive, Copy, Trash2,
+  Users, FileText, Play, TrendingUp, Loader2,
 } from "lucide-react";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
-import { archiveExam, deleteExam, duplicateExam, updateExam } from "@/store/slices/dataSlice";
+import { setExams, archiveExam, deleteExam, duplicateExam, updateExam } from "@/store/slices/dataSlice";
 import { ExamEditDialog } from "@/components/instructor/ExamEditDialog";
 import { DeleteConfirmDialog } from "@/components/shared/DeleteConfirmDialog";
 import { type Exam } from "@/data/mockData";
 import { useNavigate } from "react-router-dom";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
+import type { ApiExam } from "@/lib/api";
+import * as examsApi from "@/lib/api";
+
+function apiExamToExam(api: ApiExam): Exam {
+  const now = Date.now();
+  const start = new Date(api.startTime).getTime();
+  const end = new Date(api.endTime).getTime();
+  const settings = (api.settings || {}) as Record<string, unknown>;
+  let status: Exam["status"] = "upcoming";
+  if (settings.archived === true) status = "archived";
+  else if (now > end) status = "completed";
+  else if (now >= start && now <= end) status = "in-progress";
+  else status = "upcoming";
+  return {
+    id: api.id,
+    title: api.title,
+    description: api.description ?? "",
+    duration: api.durationMinutes,
+    totalQuestions: 0,
+    status,
+    date: api.startTime,
+    instructorId: api.createdById,
+    courseCode: (settings.courseCode as string) ?? "",
+    startTime: api.startTime,
+    endTime: api.endTime,
+    isPublished: api.isPublished,
+    settings,
+  };
+}
 
 const InstructorExams = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const { exams, examAttempts } = useAppSelector((s) => s.data);
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [editExam, setEditExam] = useState<Exam | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const fetchExams = useCallback(async () => {
+    if (!accessToken) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const list = await examsApi.listExams(accessToken);
+      const examsList = Array.isArray(list) ? list : [];
+      dispatch(setExams(examsList.map(apiExamToExam)));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to load exams";
+      setLoadError(msg);
+      toast({ title: "Could not load exams", description: msg, variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken, dispatch]);
+
+  useEffect(() => {
+    void fetchExams();
+  }, [fetchExams]);
 
   const statusConfig: Record<string, { label: string; class: string }> = {
     "in-progress": { label: "Active", class: "gradient-primary text-primary-foreground border-0" },
@@ -40,31 +96,104 @@ const InstructorExams = () => {
   const filteredExams = exams.filter((exam) => {
     const matchesSearch =
       exam.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      exam.courseCode.toLowerCase().includes(searchQuery.toLowerCase());
+      (exam.courseCode || "").toLowerCase().includes(searchQuery.toLowerCase());
     if (activeTab === "all") return matchesSearch;
     return matchesSearch && exam.status === activeTab;
   });
 
-  const handleEditSave = (exam: Exam) => {
-    dispatch(updateExam(exam));
-    toast({ title: "Exam updated", description: `"${exam.title}" has been saved.` });
-  };
-
-  const handleDelete = () => {
-    if (deleteId) {
-      const exam = exams.find((e) => e.id === deleteId);
-      dispatch(deleteExam(deleteId));
-      toast({ title: "Exam deleted", description: `"${exam?.title}" has been removed.` });
-      setDeleteId(null);
+  const handleEditSave = async (exam: Exam) => {
+    if (exam.startTime != null && accessToken) {
+      try {
+        const startTime = exam.date;
+        const endTime = new Date(new Date(exam.date).getTime() + exam.duration * 60 * 1000).toISOString();
+        const updated = await examsApi.updateExam(accessToken, exam.id, {
+          title: exam.title,
+          description: exam.description || undefined,
+          durationMinutes: exam.duration,
+          startTime,
+          endTime,
+          gracePeriodMinutes: 5,
+          settings: { ...exam.settings, courseCode: exam.courseCode || undefined },
+        });
+        dispatch(updateExam(apiExamToExam(updated)));
+        toast({ title: "Exam updated", description: `"${exam.title}" has been saved.` });
+      } catch (e) {
+        toast({ title: "Update failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+        return;
+      }
+    } else {
+      dispatch(updateExam(exam));
+      toast({ title: "Exam updated", description: `"${exam.title}" has been saved.` });
     }
   };
 
-  const handleDuplicate = (id: string) => {
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    const exam = exams.find((e) => e.id === deleteId);
+    if (exam?.startTime != null && accessToken) {
+      try {
+        await examsApi.deleteExam(accessToken, deleteId);
+        dispatch(deleteExam(deleteId));
+        toast({ title: "Exam deleted", description: `"${exam.title}" has been removed.` });
+      } catch (e) {
+        toast({ title: "Delete failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+        return;
+      }
+    } else {
+      dispatch(deleteExam(deleteId));
+      toast({ title: "Exam deleted", description: `"${exam?.title}" has been removed.` });
+    }
+    setDeleteId(null);
+  };
+
+  const handleDuplicate = async (id: string) => {
+    const exam = exams.find((e) => e.id === id);
+    if (!exam) return;
+    if (exam.startTime != null && accessToken) {
+      try {
+        const shift = 7 * 24 * 60 * 60 * 1000;
+        const newStart = new Date(new Date(exam.startTime).getTime() + shift).toISOString();
+        const newEnd = new Date(new Date(exam.endTime!).getTime() + shift).toISOString();
+        const created = await examsApi.createExam(accessToken, {
+          title: `${exam.title} (Copy)`,
+          description: exam.description || undefined,
+          durationMinutes: exam.duration,
+          startTime: newStart,
+          endTime: newEnd,
+        });
+        const existing = await examsApi.listExamQuestions(accessToken, id);
+        if (existing.length > 0) {
+          await examsApi.attachExamQuestions(
+            accessToken,
+            created.id,
+            existing.map((eq, i) => ({ questionId: eq.questionId, orderIndex: i, pointsOverride: eq.pointsOverride }))
+          );
+        }
+        await fetchExams();
+        toast({ title: "Exam duplicated", description: "A copy has been created." });
+      } catch (e) {
+        toast({ title: "Duplicate failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+      }
+      return;
+    }
     dispatch(duplicateExam(id));
     toast({ title: "Exam duplicated", description: "A copy has been created." });
   };
 
-  const handleArchive = (id: string) => {
+  const handleArchive = async (id: string) => {
+    const exam = exams.find((e) => e.id === id);
+    if (exam?.startTime != null && accessToken) {
+      try {
+        const updated = await examsApi.updateExam(accessToken, id, {
+          settings: { ...exam.settings, archived: true },
+        });
+        dispatch(updateExam(apiExamToExam(updated)));
+        toast({ title: "Exam archived" });
+      } catch (e) {
+        toast({ title: "Archive failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+      }
+      return;
+    }
     dispatch(archiveExam(id));
     toast({ title: "Exam archived" });
   };
@@ -77,6 +206,16 @@ const InstructorExams = () => {
     return Math.round(attempts.reduce((sum, a) => sum + (a.score / a.totalScore) * 100, 0) / attempts.length);
   };
 
+  if (loading) {
+    return (
+      <DashboardLayout>
+        <div className="flex items-center justify-center min-h-[200px]">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      </DashboardLayout>
+    );
+  }
+
   return (
     <DashboardLayout>
       <motion.div
@@ -85,6 +224,11 @@ const InstructorExams = () => {
         animate="visible"
         className="space-y-6 max-w-7xl mx-auto"
       >
+        {loadError && (
+          <motion.div variants={fadeInUp} className="p-4 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">
+            {loadError}
+          </motion.div>
+        )}
         <motion.div variants={fadeInUp} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-foreground">Exam Management</h1>

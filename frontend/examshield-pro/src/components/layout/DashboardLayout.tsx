@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
-import { logout } from "@/store/slices/authSlice";
+import { logoutThunk } from "@/store/slices/authSlice";
 import { toggleTheme } from "@/store/slices/uiSlice";
 import { type UserRole } from "@/data/mockData";
 import { Sun, Moon } from "lucide-react";
@@ -55,7 +55,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   const items = navItems[role] || navItems.student;
 
   const handleLogout = () => {
-    dispatch(logout());
+    void dispatch(logoutThunk());
     navigate("/login");
   };
 

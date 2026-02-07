@@ -7,6 +7,10 @@ export interface User {
   role: UserRole;
   avatar: string;
   status: "active" | "inactive";
+  /** From API: firstName/lastName when synced with backend */
+  firstName?: string;
+  lastName?: string;
+  studentProfile?: { id: string; userId: string; studentId: string } | null;
 }
 
 export interface Exam {
@@ -19,6 +23,11 @@ export interface Exam {
   date: string;
   instructorId: string;
   courseCode: string;
+  /** API-backed exams: start/end for edit */
+  startTime?: string;
+  endTime?: string;
+  isPublished?: boolean;
+  settings?: Record<string, unknown>;
 }
 
 export interface Question {

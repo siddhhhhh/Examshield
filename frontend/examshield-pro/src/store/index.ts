@@ -9,7 +9,7 @@ import dataReducer from "./slices/dataSlice";
 const authPersistConfig = {
   key: "examshield-auth",
   storage,
-  whitelist: ["user", "role", "isAuthenticated"] as string[],
+  whitelist: ["user", "role", "isAuthenticated", "accessToken"] as string[],
 };
 
 const dataPersistConfig = {
