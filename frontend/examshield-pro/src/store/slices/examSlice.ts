@@ -84,6 +84,18 @@ const examSlice = createSlice({
         state.timeRemaining -= 1;
       }
     },
+    /** Restore timer and question index from IndexedDB after crash/refresh */
+    restoreState(
+      state,
+      action: PayloadAction<{ remainingTime: number; currentQuestionIndex: number }>
+    ) {
+      state.timeRemaining = action.payload.remainingTime;
+      state.currentQuestionIndex = action.payload.currentQuestionIndex;
+    },
+    /** Manually set remaining time (for persistence restoration) */
+    setTimeRemaining(state, action: PayloadAction<number>) {
+      state.timeRemaining = action.payload;
+    },
     submitExam(state) {
       state.examStatus = "submitted";
     },
@@ -102,6 +114,8 @@ export const {
   nextQuestion,
   prevQuestion,
   tick,
+  restoreState,
+  setTimeRemaining,
   submitExam,
   resetExam,
 } = examSlice.actions;

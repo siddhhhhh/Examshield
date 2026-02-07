@@ -9,6 +9,7 @@ import {
   ClipboardList, Play, FileText, RefreshCw, WifiOff,
   Wifi, CheckCircle, Flag, Search, Download,
   Shield, Hash, Copy, Users, ChevronRight,
+  Monitor, Clipboard, ClipboardPaste, Camera, CameraOff, Video, ShieldOff,
 } from "lucide-react";
 import { useAppSelector } from "@/hooks/useAppDispatch";
 import { type AuditEvent, users } from "@/data/mockData";
@@ -22,6 +23,13 @@ const eventConfig: Record<AuditEvent["type"], { label: string; icon: React.Eleme
   online: { label: "Back Online", icon: Wifi, color: "text-success", bgColor: "bg-success/10" },
   submit: { label: "Exam Submitted", icon: CheckCircle, color: "text-primary", bgColor: "bg-primary/10" },
   flag: { label: "Integrity Flag", icon: Flag, color: "text-accent", bgColor: "bg-accent/10" },
+  "tab-switch": { label: "Tab Switch", icon: Monitor, color: "text-destructive", bgColor: "bg-destructive/10" },
+  "copy-attempt": { label: "Copy Attempt", icon: Clipboard, color: "text-destructive", bgColor: "bg-destructive/10" },
+  "paste-attempt": { label: "Paste Attempt", icon: ClipboardPaste, color: "text-destructive", bgColor: "bg-destructive/10" },
+  "camera-off": { label: "Camera Off", icon: CameraOff, color: "text-destructive", bgColor: "bg-destructive/10" },
+  "camera-on": { label: "Camera On", icon: Camera, color: "text-success", bgColor: "bg-success/10" },
+  "proctoring-start": { label: "Proctoring Started", icon: Video, color: "text-success", bgColor: "bg-success/10" },
+  "proctoring-denied": { label: "Proctoring Denied", icon: ShieldOff, color: "text-destructive", bgColor: "bg-destructive/10" },
 };
 
 const AuditLogs = () => {

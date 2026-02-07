@@ -1,20 +1,26 @@
-import { useEffect, useCallback, useState } from "react";
+import { useEffect, useCallback, useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate, useParams } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/hooks/useAppDispatch";
 import {
   startExam, selectAnswer, setSaveStatus, toggleFlag,
-  goToQuestion, nextQuestion, prevQuestion, tick, submitExam,
+  goToQuestion, nextQuestion, prevQuestion, tick, submitExam, restoreState,
 } from "@/store/slices/examSlice";
 import { addExamAttempt, addAuditEvent } from "@/store/slices/dataSlice";
-import { exams, questions as allQuestions } from "@/data/mockData";
+import { useOfflineSync } from "@/hooks/useOfflineSync";
+import { useExamPersistence } from "@/hooks/useExamPersistence";
+import { useExamProctor } from "@/hooks/useExamProctor";
+import { useMediaProctor } from "@/hooks/useMediaProctor";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Shield, Clock, Flag, ChevronLeft, ChevronRight,
-  CheckCircle, WifiOff, Save, Send, AlertTriangle,
+  CheckCircle, WifiOff, Wifi, Save, Send, AlertTriangle,
+  Database, RefreshCw, Timer, Camera, CameraOff, Mic, MicOff,
+  Video, ShieldCheck, ShieldAlert,
 } from "lucide-react";
 import { questionSlide } from "@/lib/animations";
+import { seededShuffle, autoGradeAttempt, generateEventHash } from "@/lib/examUtils";
 
 const TakeExam = () => {
   const { id } = useParams<{ id: string }>();
@@ -22,43 +28,126 @@ const TakeExam = () => {
   const dispatch = useAppDispatch();
   const {
     currentExam, questions, currentQuestionIndex, answers,
-    flaggedQuestions, timeRemaining, examStatus, saveStatus, direction,
+    flaggedQuestions, timeRemaining, examStatus, direction,
   } = useAppSelector((s) => s.exam);
-  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const { user } = useAppSelector((s) => s.auth);
+  const allExams = useAppSelector((s) => s.data.exams);
+  const allQuestions = useAppSelector((s) => s.data.questions);
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+  const [wasRestored, setWasRestored] = useState(false);
+  const [proctoringReady, setProctoringReady] = useState(false);
+  const hasInitialized = useRef(false);
 
-  // Initialize exam
+  // Generate a stable attemptId for this exam session
+  const [attemptId] = useState(() => `live-${id}-${user?.id || "anon"}`);
+
+  // ── Tamper detection (tab-switch, copy/paste) ─────────────
+  useExamProctor({
+    attemptId,
+    studentId: user?.id || "anonymous",
+    enabled: proctoringReady && examStatus === "in-progress",
+  });
+
+  // ── Audio/Video proctoring ────────────────────────────────
+  const {
+    videoRef,
+    permissionStatus,
+    isCameraOn,
+    isMicOn,
+    requestPermission,
+    stopMedia,
+  } = useMediaProctor({
+    attemptId,
+    studentId: user?.id || "anonymous",
+    enabled: proctoringReady && examStatus === "in-progress",
+  });
+
+  // ── Offline-first sync hook ───────────────────────────────
+  const {
+    isOnline,
+    isHydrated,
+    hydratedAnswers,
+    pendingSync,
+    isSyncing,
+    persistAnswer,
+  } = useOfflineSync({
+    attemptId,
+    studentId: user?.id || "anonymous",
+  });
+
+  // ── Timer persistence hook (crash/refresh recovery) ───────
+  const { clearState: clearExamPersistence } = useExamPersistence({
+    attemptId,
+    remainingTime: timeRemaining,
+    currentQuestionIndex,
+    gracePeriod: 30, // 30 seconds grace period
+    onRestore: useCallback((restoredTime: number, restoredIndex: number) => {
+      if (hasInitialized.current && examStatus === "in-progress") {
+        dispatch(restoreState({ remainingTime: restoredTime, currentQuestionIndex: restoredIndex }));
+        setWasRestored(true);
+        // Auto-hide restoration banner after 5 seconds
+        setTimeout(() => setWasRestored(false), 5000);
+      }
+    }, [dispatch, examStatus]),
+  });
+
+  // Initialize exam from Redux data store (instructor-created exams)
+  // Uses seed-based deterministic shuffle for fairness
   useEffect(() => {
     if (examStatus === "idle" && id) {
-      const exam = exams.find((e) => e.id === id);
+      const exam = allExams.find((e) => e.id === id);
       const examQuestions = allQuestions.filter((q) => q.examId === id);
       if (exam && examQuestions.length > 0) {
-        dispatch(startExam({ exam, questions: examQuestions }));
+        // Deterministic shuffle: same student+exam always gets same order
+        const seed = `${user?.id || "anon"}-${id}`;
+        const shuffled = seededShuffle(examQuestions, seed);
+        dispatch(startExam({ exam, questions: shuffled }));
+        hasInitialized.current = true;
       }
     }
-  }, [id, examStatus, dispatch]);
+  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id]);
 
-  // Timer
+  // Mark as initialized after exam starts
   useEffect(() => {
-    if (examStatus !== "in-progress") return;
+    if (examStatus === "in-progress") {
+      hasInitialized.current = true;
+    }
+  }, [examStatus]);
+
+  // Hydrate Redux answers from IndexedDB after mount
+  useEffect(() => {
+    if (isHydrated && Object.keys(hydratedAnswers).length > 0 && examStatus === "in-progress") {
+      Object.entries(hydratedAnswers).forEach(([questionId, answer]) => {
+        dispatch(selectAnswer({ questionId, answer }));
+      });
+      // Mark as saved after hydration
+      dispatch(setSaveStatus("saved"));
+    }
+  }, [isHydrated, hydratedAnswers, examStatus, dispatch]);
+
+  // Timer - runs continuously even when offline (only after proctoring is ready)
+  useEffect(() => {
+    if (examStatus !== "in-progress" || !proctoringReady) return;
     const interval = setInterval(() => dispatch(tick()), 1000);
     return () => clearInterval(interval);
-  }, [examStatus, dispatch]);
+  }, [examStatus, dispatch, proctoringReady]);
 
-  // Simulate save status
+  // Update save status based on online/offline
   useEffect(() => {
-    if (saveStatus === "saving") {
-      const timeout = setTimeout(() => dispatch(setSaveStatus("saved")), 800);
-      return () => clearTimeout(timeout);
+    if (!isOnline) {
+      dispatch(setSaveStatus("offline"));
+    } else if (pendingSync === 0) {
+      dispatch(setSaveStatus("saved"));
     }
-  }, [saveStatus, dispatch]);
+  }, [isOnline, pendingSync, dispatch]);
 
-  // Redirect on submit
+  // Redirect on submit + stop media
   useEffect(() => {
     if (examStatus === "submitted") {
+      stopMedia();
       navigate(`/exam/${id}/complete`);
     }
-  }, [examStatus, navigate, id]);
+  }, [examStatus, navigate, id, stopMedia]);
 
   // Keyboard shortcuts
   const handleKeyDown = useCallback(
@@ -79,6 +168,141 @@ const TakeExam = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 
+  // ── Pre-exam permission gate ──────────────────────────────
+  if (!proctoringReady && currentExam && questions.length > 0) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-6">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-lg w-full"
+        >
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl gradient-primary mb-4">
+              <Video className="h-8 w-8 text-primary-foreground" />
+            </div>
+            <h1 className="text-2xl font-bold text-foreground mb-2">Proctoring Setup</h1>
+            <p className="text-muted-foreground">
+              This exam requires camera and microphone access for integrity monitoring.
+            </p>
+          </div>
+
+          <div className="card-premium p-6 rounded-2xl mb-6">
+            <h3 className="font-semibold text-foreground mb-4 flex items-center gap-2">
+              <Shield className="h-5 w-5 text-primary" />
+              {currentExam.title}
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-sm mb-6">
+              <div className="p-3 rounded-lg bg-muted/50">
+                <p className="text-muted-foreground text-xs">Duration</p>
+                <p className="font-medium text-foreground">{currentExam.duration} min</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/50">
+                <p className="text-muted-foreground text-xs">Questions</p>
+                <p className="font-medium text-foreground">{questions.length}</p>
+              </div>
+            </div>
+
+            {/* Camera preview */}
+            <div className="relative mb-6 rounded-xl overflow-hidden bg-muted aspect-video">
+              <video
+                ref={videoRef}
+                autoPlay
+                muted
+                playsInline
+                className="w-full h-full object-cover"
+              />
+              {permissionStatus === "pending" && (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <div className="text-center">
+                    <CameraOff className="h-10 w-10 text-muted-foreground/40 mx-auto mb-2" />
+                    <p className="text-sm text-muted-foreground">Camera preview will appear here</p>
+                  </div>
+                </div>
+              )}
+              {permissionStatus === "denied" && (
+                <div className="absolute inset-0 flex items-center justify-center bg-destructive/5">
+                  <div className="text-center">
+                    <ShieldAlert className="h-10 w-10 text-destructive mx-auto mb-2" />
+                    <p className="text-sm text-destructive font-medium">Permission denied</p>
+                    <p className="text-xs text-muted-foreground mt-1">Please enable camera & mic in browser settings</p>
+                  </div>
+                </div>
+              )}
+              {permissionStatus === "granted" && (
+                <div className="absolute bottom-3 left-3 flex items-center gap-2">
+                  <span className="flex items-center gap-1 text-xs bg-success/90 text-white px-2 py-1 rounded-full">
+                    <Camera className="h-3 w-3" /> Camera ready
+                  </span>
+                  <span className="flex items-center gap-1 text-xs bg-success/90 text-white px-2 py-1 rounded-full">
+                    <Mic className="h-3 w-3" /> Mic ready
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* What's monitored */}
+            <div className="space-y-2 mb-6">
+              <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">What's monitored:</p>
+              {[
+                { icon: Camera, text: "Camera feed throughout exam" },
+                { icon: Mic, text: "Microphone audio throughout exam" },
+                { icon: ShieldCheck, text: "Tab switches & window focus changes" },
+                { icon: Shield, text: "Copy/paste attempts are blocked & logged" },
+              ].map((item, i) => (
+                <div key={i} className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <item.icon className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span>{item.text}</span>
+                </div>
+              ))}
+            </div>
+
+            {permissionStatus === "pending" && (
+              <Button
+                onClick={async () => {
+                  const granted = await requestPermission();
+                  if (granted) setProctoringReady(true);
+                }}
+                className="w-full gradient-primary text-primary-foreground border-0 h-11"
+              >
+                <Camera className="h-4 w-4 mr-2" />
+                Enable Camera & Microphone
+              </Button>
+            )}
+            {permissionStatus === "granted" && (
+              <Button
+                onClick={() => setProctoringReady(true)}
+                className="w-full gradient-primary text-primary-foreground border-0 h-11"
+              >
+                <ShieldCheck className="h-4 w-4 mr-2" />
+                Start Exam
+              </Button>
+            )}
+            {permissionStatus === "denied" && (
+              <div className="space-y-3">
+                <Button
+                  onClick={requestPermission}
+                  variant="outline"
+                  className="w-full h-11"
+                >
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Retry Permission
+                </Button>
+                <Button
+                  onClick={() => setProctoringReady(true)}
+                  variant="ghost"
+                  className="w-full text-sm text-muted-foreground"
+                >
+                  Continue without camera (flagged)
+                </Button>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
   if (!currentExam || questions.length === 0) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
@@ -98,349 +322,508 @@ const TakeExam = () => {
   const answeredCount = Object.keys(answers).length;
   const progress = (answeredCount / questions.length) * 100;
 
+  // ── Answer handler: IndexedDB first, then Redux ───────────
   const handleSelectAnswer = (answer: string | number) => {
+    // 1. Update Redux state immediately (UI responsiveness)
     dispatch(selectAnswer({ questionId: currentQuestion.id, answer }));
+    // 2. Persist to IndexedDB (source of truth)
+    persistAnswer(currentQuestion.id, answer);
+    // 3. Show saving indicator briefly
+    dispatch(setSaveStatus("saving"));
+    setTimeout(() => {
+      dispatch(setSaveStatus(navigator.onLine ? "saved" : "offline"));
+    }, 500);
   };
 
   const handleSubmit = () => {
-    // Save the actual attempt to the data store so instructors can see responses
     if (currentExam && user) {
-      const totalPoints = questions.reduce((sum, q) => sum + q.points, 0);
-      let earnedPoints = 0;
-      questions.forEach((q) => {
-        const ans = answers[q.id];
-        if (ans !== undefined) {
-          if ((q.type === "mcq" || q.type === "true-false") && ans === q.correctAnswer) {
-            earnedPoints += q.points;
-          } else if (q.type === "essay" || q.type === "others") {
-            // Give partial credit for essay/others based on answer length
-            const ansStr = typeof ans === "string" ? ans : "";
-            earnedPoints += ansStr.length > 50 ? q.points : Math.round(q.points * 0.6);
-          }
-        }
-      });
+      // Auto-grade MCQ/true-false only; essays flagged for manual review
+      const { autoScore, totalPoints, hasManualQuestions } = autoGradeAttempt(questions, answers);
 
-      const attemptId = crypto.randomUUID();
+      const submissionAttemptId = crypto.randomUUID();
       const now = new Date().toISOString();
 
       dispatch(addExamAttempt({
-        id: attemptId,
+        id: submissionAttemptId,
         examId: currentExam.id,
         studentId: user.id,
-        score: earnedPoints,
+        score: autoScore,
         totalScore: totalPoints,
         submittedAt: now,
         answers,
         blockchainHash: `0x${Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
         txHash: `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
+        gradingStatus: hasManualQuestions ? "pending-review" : "auto-graded",
       }));
 
-      // Add audit events for the attempt
+      // Audit: session start event
       dispatch(addAuditEvent({
         id: crypto.randomUUID(),
-        attemptId,
+        attemptId: submissionAttemptId,
         studentId: user.id,
         type: "start",
         timestamp: new Date(Date.now() - currentExam.duration * 60000).toISOString(),
         details: "Exam session started",
-        hash: `0x${Array.from({ length: 20 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}...`,
+        hash: generateEventHash(`start-${submissionAttemptId}`),
       }));
+
+      // Audit: answer summary events
+      const mcqCount = questions.filter((q) => q.type === "mcq" || q.type === "true-false").length;
+      const essayCount = questions.filter((q) => q.type === "essay" || q.type === "others").length;
       dispatch(addAuditEvent({
         id: crypto.randomUUID(),
-        attemptId,
+        attemptId: submissionAttemptId,
+        studentId: user.id,
+        type: "answer",
+        timestamp: now,
+        details: `${mcqCount} objective questions auto-graded (${autoScore}/${totalPoints - (essayCount > 0 ? questions.filter(q => q.type === "essay" || q.type === "others").reduce((s, q) => s + q.points, 0) : 0)} pts)${essayCount > 0 ? `, ${essayCount} essay(s) pending manual review` : ""}`,
+        hash: generateEventHash(`answers-${submissionAttemptId}`),
+      }));
+
+      // Audit: submission event
+      dispatch(addAuditEvent({
+        id: crypto.randomUUID(),
+        attemptId: submissionAttemptId,
         studentId: user.id,
         type: "submit",
         timestamp: now,
-        details: `Exam submitted — ${Object.keys(answers).length}/${questions.length} questions answered`,
-        hash: `0x${Array.from({ length: 20 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}...`,
+        details: `Exam submitted — ${Object.keys(answers).length}/${questions.length} answered${hasManualQuestions ? " (essays pending manual review)" : " (fully auto-graded)"}`,
+        hash: generateEventHash(`submit-${submissionAttemptId}`),
       }));
+
+      // Clear persisted exam state after submission
+      clearExamPersistence();
     }
 
     dispatch(submitExam());
   };
 
   return (
-    <div className="min-h-screen flex bg-background">
-      {/* Left Sidebar */}
-      <aside className="hidden lg:flex flex-col w-[300px] border-r border-border bg-card shrink-0 sticky top-0 h-screen">
-        {/* Exam Title */}
-        <div className="p-5 border-b border-border">
-          <div className="flex items-center gap-2 mb-1">
-            <Shield className="h-5 w-5 text-primary" />
-            <span className="font-bold text-foreground text-sm">ExamShield</span>
-          </div>
-          <h2 className="font-semibold text-foreground text-sm truncate">
-            {currentExam.title}
-          </h2>
-          <p className="text-xs text-muted-foreground font-mono">{currentExam.courseCode}</p>
-        </div>
-
-        {/* Timer */}
-        <div className="p-5 border-b border-border text-center">
-          <div className="flex items-center justify-center gap-2 mb-1">
-            <Clock className={`h-4 w-4 ${timerColor}`} />
-            <span className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Time Remaining</span>
-          </div>
-          <div className={`text-4xl font-bold font-mono ${timerColor} ${minutes < 5 ? "animate-pulse" : ""}`}>
-            {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
-          </div>
-        </div>
-
-        {/* Question Palette */}
-        <div className="flex-1 overflow-y-auto p-5">
-          <h3 className="text-xs text-muted-foreground uppercase tracking-wide font-medium mb-3">
-            Question Palette
-          </h3>
-          <div className="grid grid-cols-5 gap-2">
-            {questions.map((q, i) => {
-              const isAnswered = q.id in answers;
-              const isCurrent = i === currentQuestionIndex;
-              const isFlagged = flaggedQuestions.includes(q.id);
-
-              return (
-                <button
-                  key={q.id}
-                  onClick={() => dispatch(goToQuestion(i))}
-                  className={`h-10 w-10 rounded-lg flex items-center justify-center text-xs font-medium transition-all duration-200
-                    ${isCurrent
-                      ? "bg-secondary text-secondary-foreground ring-2 ring-secondary/50 scale-110"
-                      : isAnswered
-                        ? "bg-primary/15 text-primary border border-primary/20"
-                        : isFlagged
-                          ? "bg-accent/15 text-accent border border-accent/30"
-                          : "bg-muted text-muted-foreground hover:bg-muted/80"
-                    }`}
-                >
-                  {i + 1}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Legend */}
-          <div className="mt-4 space-y-1.5 text-xs text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-primary/15 border border-primary/20" />
-              <span>Answered ({answeredCount})</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-muted" />
-              <span>Unanswered ({questions.length - answeredCount})</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-accent/15 border border-accent/30" />
-              <span>Flagged ({flaggedQuestions.length})</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Save Status */}
-        <div className="p-4 border-t border-border">
-          <div className="flex items-center gap-2 mb-3 text-sm">
-            {saveStatus === "saved" && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="flex items-center gap-1.5 text-success"
-              >
-                <CheckCircle className="h-4 w-4" />
-                <span className="font-medium">All Saved ✓</span>
-              </motion.div>
-            )}
-            {saveStatus === "saving" && (
-              <div className="flex items-center gap-1.5 text-accent">
-                <Save className="h-4 w-4 animate-pulse" />
-                <span className="font-medium">Saving...</span>
-              </div>
-            )}
-            {saveStatus === "offline" && (
-              <div className="flex items-center gap-1.5 text-destructive">
-                <WifiOff className="h-4 w-4" />
-                <span className="font-medium">Offline — Buffered</span>
-              </div>
-            )}
-          </div>
-
-          <Button
-            onClick={() => setShowSubmitConfirm(true)}
-            className="w-full gradient-primary text-primary-foreground border-0"
-            disabled={answeredCount === 0}
-          >
-            <Send className="h-4 w-4 mr-2" />
-            Submit Exam
-          </Button>
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col min-h-screen">
-        {/* Mobile Top Bar */}
-        <div className="lg:hidden sticky top-0 z-20 bg-card border-b border-border px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Shield className="h-5 w-5 text-primary" />
-            <span className="font-bold text-sm text-foreground">{currentExam.courseCode}</span>
-          </div>
-          <div className={`font-mono font-bold ${timerColor}`}>
-            {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
-          </div>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="h-1.5 bg-muted">
+    <div className="min-h-screen flex flex-col bg-background">
+      {/* ── Session Restored Banner ───────────────────────── */}
+      <AnimatePresence>
+        {wasRestored && (
           <motion.div
-            className="h-full gradient-primary"
-            animate={{ width: `${progress}%` }}
-            transition={{ duration: 0.3 }}
-          />
-        </div>
+            initial={{ opacity: 0, y: -40, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: "auto" }}
+            exit={{ opacity: 0, y: -40, height: 0 }}
+            className="w-full px-4 py-2.5 flex items-center justify-center gap-3 text-sm font-medium bg-secondary/10 text-secondary border-b border-secondary/20"
+          >
+            <Timer className="h-4 w-4" />
+            <span>🔄 Session restored — timer resumed with 30s grace period</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-        {/* Question Area */}
-        <div className="flex-1 max-w-3xl mx-auto w-full p-6 lg:p-10">
-          {/* Question Header */}
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-3">
-              <span className="text-sm font-medium text-muted-foreground">
-                Question {currentQuestionIndex + 1} of {questions.length}
-              </span>
-              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                currentQuestion.difficulty === "easy" ? "bg-success/10 text-success" :
-                currentQuestion.difficulty === "medium" ? "bg-accent/10 text-accent" :
-                "bg-destructive/10 text-destructive"
-              }`}>
-                {currentQuestion.difficulty}
-              </span>
-              <span className="text-xs text-muted-foreground">{currentQuestion.points} pts</span>
+      {/* ── Offline/Online Banner ─────────────────────────── */}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={isOnline ? "online-banner" : "offline-banner"}
+          initial={{ opacity: 0, y: -40, height: 0 }}
+          animate={{ opacity: 1, y: 0, height: "auto" }}
+          exit={{ opacity: 0, y: -40, height: 0 }}
+          transition={{ type: "spring", damping: 25, stiffness: 300 }}
+          className={`w-full px-4 py-2.5 flex items-center justify-center gap-3 text-sm font-medium ${
+            isOnline
+              ? "bg-success/10 text-success border-b border-success/20"
+              : "bg-destructive/10 text-destructive border-b border-destructive/20"
+          }`}
+        >
+          {isOnline ? (
+            <>
+              <Wifi className="h-4 w-4" />
+              {isSyncing ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span>Back online — syncing {pendingSync} answer{pendingSync !== 1 ? "s" : ""}…</span>
+                </>
+              ) : pendingSync > 0 ? (
+                <span>🟢 Online — {pendingSync} answer{pendingSync !== 1 ? "s" : ""} pending sync</span>
+              ) : (
+                <span>🟢 Connected — all answers synced ✓</span>
+              )}
+            </>
+          ) : (
+            <>
+              <WifiOff className="h-4 w-4 animate-pulse" />
+              <span>🔴 You are offline. Answers are being saved locally. Timer continues.</span>
+              <Database className="h-3.5 w-3.5 ml-1" />
+              {pendingSync > 0 && (
+                <span className="ml-2 px-2 py-0.5 rounded-full bg-destructive/20 text-xs">
+                  ⏳ {pendingSync} pending sync
+                </span>
+              )}
+            </>
+          )}
+        </motion.div>
+      </AnimatePresence>
+
+      <div className="flex-1 flex">
+        {/* Left Sidebar */}
+        <aside className="hidden lg:flex flex-col w-[300px] border-r border-border bg-card shrink-0 sticky top-0 h-screen">
+          {/* Exam Title */}
+          <div className="p-5 border-b border-border">
+            <div className="flex items-center gap-2 mb-1">
+              <Shield className="h-5 w-5 text-primary" />
+              <span className="font-bold text-foreground text-sm">ExamShield</span>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => dispatch(toggleFlag(currentQuestion.id))}
-              className={flaggedQuestions.includes(currentQuestion.id) ? "text-accent" : "text-muted-foreground"}
-            >
-              <Flag className={`h-4 w-4 mr-1 ${flaggedQuestions.includes(currentQuestion.id) ? "fill-accent" : ""}`} />
-              {flaggedQuestions.includes(currentQuestion.id) ? "Flagged" : "Flag"}
-            </Button>
+            <h2 className="font-semibold text-foreground text-sm truncate">
+              {currentExam.title}
+            </h2>
+            <p className="text-xs text-muted-foreground font-mono">{currentExam.courseCode}</p>
           </div>
 
-          {/* Question Content */}
-          <AnimatePresence mode="wait" custom={direction}>
-            <motion.div
-              key={currentQuestionIndex}
-              custom={direction}
-              variants={questionSlide}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              transition={{ duration: 0.3, ease: "easeInOut" }}
-            >
-              <div className="card-premium p-6 rounded-2xl mb-8">
-                <p className="text-lg font-medium text-foreground leading-relaxed">
-                  {currentQuestion.text}
-                </p>
-              </div>
+          {/* Timer */}
+          <div className="p-5 border-b border-border text-center">
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <Clock className={`h-4 w-4 ${timerColor}`} />
+              <span className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Time Remaining</span>
+            </div>
+            <div className={`text-4xl font-bold font-mono ${timerColor} ${minutes < 5 ? "animate-pulse" : ""}`}>
+              {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
+            </div>
+            {/* Timer persistence indicator */}
+            <p className="text-[10px] text-muted-foreground mt-1">
+              {isOnline ? "Timer synced" : "Timer continues offline"}
+            </p>
+          </div>
 
-              {/* Answer Area */}
-              <div className="space-y-3">
-                {currentQuestion.type === "mcq" || currentQuestion.type === "true-false" ? (
-                  currentQuestion.options?.map((option, i) => {
-                    const isSelected = answers[currentQuestion.id] === i;
-                    return (
-                      <motion.button
-                        key={i}
-                        whileHover={{ scale: 1.01 }}
-                        whileTap={{ scale: 0.99 }}
-                        onClick={() => handleSelectAnswer(i)}
-                        className={`w-full text-left p-4 rounded-xl border-2 transition-all duration-200 flex items-center gap-3 ${
-                          isSelected
-                            ? "border-primary bg-primary/5 shadow-sm"
-                            : "border-border hover:border-primary/30 bg-card"
-                        }`}
-                      >
-                        <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium shrink-0 transition-colors ${
-                          isSelected
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground"
-                        }`}>
-                          {isSelected ? (
-                            <CheckCircle className="h-4 w-4" />
-                          ) : (
-                            String.fromCharCode(65 + i)
-                          )}
-                        </div>
-                        <span className={`text-sm ${isSelected ? "text-foreground font-medium" : "text-muted-foreground"}`}>
-                          {option}
-                        </span>
-                      </motion.button>
-                    );
-                  })
+          {/* Webcam Preview */}
+          <div className="px-5 pb-4 border-b border-border">
+            <div className="relative rounded-lg overflow-hidden bg-muted aspect-video">
+              <video
+                ref={videoRef}
+                autoPlay
+                muted
+                playsInline
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute top-2 right-2 flex items-center gap-1">
+                <span className={`flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full ${
+                  isCameraOn ? "bg-success/90 text-white" : "bg-destructive/90 text-white"
+                }`}>
+                  {isCameraOn ? <Camera className="h-2.5 w-2.5" /> : <CameraOff className="h-2.5 w-2.5" />}
+                </span>
+                <span className={`flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full ${
+                  isMicOn ? "bg-success/90 text-white" : "bg-destructive/90 text-white"
+                }`}>
+                  {isMicOn ? <Mic className="h-2.5 w-2.5" /> : <MicOff className="h-2.5 w-2.5" />}
+                </span>
+              </div>
+              {!isCameraOn && permissionStatus !== "stopped" && (
+                <div className="absolute inset-0 flex items-center justify-center bg-destructive/5">
+                  <CameraOff className="h-6 w-6 text-destructive/50" />
+                </div>
+              )}
+            </div>
+            <p className="text-[10px] text-muted-foreground text-center mt-1.5">
+              {isCameraOn ? "🔴 Proctoring active" : "⚠️ Camera off — flagged"}
+            </p>
+          </div>
+
+          {/* Question Palette */}
+          <div className="flex-1 overflow-y-auto p-5">
+            <h3 className="text-xs text-muted-foreground uppercase tracking-wide font-medium mb-3">
+              Question Palette
+            </h3>
+            <div className="grid grid-cols-5 gap-2">
+              {questions.map((q, i) => {
+                const isAnswered = q.id in answers;
+                const isCurrent = i === currentQuestionIndex;
+                const isFlagged = flaggedQuestions.includes(q.id);
+
+                return (
+                  <button
+                    key={q.id}
+                    onClick={() => dispatch(goToQuestion(i))}
+                    className={`h-10 w-10 rounded-lg flex items-center justify-center text-xs font-medium transition-all duration-200
+                      ${isCurrent
+                        ? "bg-secondary text-secondary-foreground ring-2 ring-secondary/50 scale-110"
+                        : isAnswered
+                          ? "bg-primary/15 text-primary border border-primary/20"
+                          : isFlagged
+                            ? "bg-accent/15 text-accent border border-accent/30"
+                            : "bg-muted text-muted-foreground hover:bg-muted/80"
+                      }`}
+                  >
+                    {i + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Legend */}
+            <div className="mt-4 space-y-1.5 text-xs text-muted-foreground">
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded bg-primary/15 border border-primary/20" />
+                <span>Answered ({answeredCount})</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded bg-muted" />
+                <span>Unanswered ({questions.length - answeredCount})</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded bg-accent/15 border border-accent/30" />
+                <span>Flagged ({flaggedQuestions.length})</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Save Status + Pending Sync */}
+          <div className="p-4 border-t border-border">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2 text-sm">
+                {isOnline ? (
+                  isSyncing ? (
+                    <div className="flex items-center gap-1.5 text-accent">
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                      <span className="font-medium">Syncing…</span>
+                    </div>
+                  ) : pendingSync > 0 ? (
+                    <div className="flex items-center gap-1.5 text-accent">
+                      <Save className="h-4 w-4" />
+                      <span className="font-medium">{pendingSync} pending</span>
+                    </div>
+                  ) : (
+                    <motion.div
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      className="flex items-center gap-1.5 text-success"
+                    >
+                      <CheckCircle className="h-4 w-4" />
+                      <span className="font-medium">✓ Sent</span>
+                    </motion.div>
+                  )
                 ) : (
-                  <Textarea
-                    placeholder="Type your answer here..."
-                    className="min-h-[200px] text-base"
-                    value={(answers[currentQuestion.id] as string) || ""}
-                    onChange={(e) => handleSelectAnswer(e.target.value)}
-                  />
+                  <div className="flex items-center gap-1.5 text-destructive">
+                    <WifiOff className="h-4 w-4" />
+                    <span className="font-medium">⏳ Saved locally</span>
+                  </div>
                 )}
               </div>
-            </motion.div>
-          </AnimatePresence>
 
-          {/* Navigation */}
-          <div className="flex items-center justify-between mt-8">
+              {/* Pending sync counter */}
+              {pendingSync > 0 && (
+                <motion.span
+                  initial={{ scale: 0.8, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  className="text-xs px-2 py-0.5 rounded-full bg-accent/10 text-accent font-medium"
+                >
+                  {pendingSync} pending
+                </motion.span>
+              )}
+            </div>
+
             <Button
-              variant="outline"
-              onClick={() => dispatch(prevQuestion())}
-              disabled={currentQuestionIndex === 0}
-              className="gap-2"
+              onClick={() => setShowSubmitConfirm(true)}
+              className="w-full gradient-primary text-primary-foreground border-0"
+              disabled={answeredCount === 0 || !isOnline}
             >
-              <ChevronLeft className="h-4 w-4" />
-              Previous
+              <Send className="h-4 w-4 mr-2" />
+              {isOnline ? "Submit Exam" : "Submit (requires connection)"}
             </Button>
-
-            <span className="hidden sm:block text-xs text-muted-foreground">
-              Alt+P / Alt+N for navigation
-            </span>
-
-            {currentQuestionIndex === questions.length - 1 ? (
-              <Button
-                onClick={() => setShowSubmitConfirm(true)}
-                className="gradient-primary text-primary-foreground border-0 gap-2"
-              >
-                <Send className="h-4 w-4" />
-                Submit
-              </Button>
-            ) : (
-              <Button
-                onClick={() => dispatch(nextQuestion())}
-                className="gradient-primary text-primary-foreground border-0 gap-2"
-              >
-                Next
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            )}
           </div>
-        </div>
+        </aside>
 
-        {/* Mobile Bottom Bar */}
-        <div className="lg:hidden sticky bottom-0 bg-card border-t border-border px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs">
-            {saveStatus === "saved" && (
-              <span className="text-success flex items-center gap-1">
-                <CheckCircle className="h-3 w-3" /> Saved
+        {/* Main Content */}
+        <div className="flex-1 flex flex-col min-h-screen">
+          {/* Mobile Top Bar */}
+          <div className="lg:hidden sticky top-0 z-20 bg-card border-b border-border px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Shield className="h-5 w-5 text-primary" />
+              <span className="font-bold text-sm text-foreground">{currentExam.courseCode}</span>
+            </div>
+            <div className="flex items-center gap-3">
+              {/* Mobile sync status */}
+              {isOnline ? (
+                pendingSync > 0 ? (
+                  <span className="text-xs text-accent flex items-center gap-1">
+                    <Save className="h-3 w-3" /> {pendingSync}
+                  </span>
+                ) : (
+                  <span className="text-xs text-success flex items-center gap-1">
+                    <CheckCircle className="h-3 w-3" /> ✓
+                  </span>
+                )
+              ) : (
+                <span className="text-xs text-destructive flex items-center gap-1">
+                  <WifiOff className="h-3 w-3" /> Offline
+                </span>
+              )}
+              <div className={`font-mono font-bold ${timerColor}`}>
+                {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
+              </div>
+            </div>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="h-1.5 bg-muted">
+            <motion.div
+              className="h-full gradient-primary"
+              animate={{ width: `${progress}%` }}
+              transition={{ duration: 0.3 }}
+            />
+          </div>
+
+          {/* Question Area */}
+          <div className="flex-1 max-w-3xl mx-auto w-full p-6 lg:p-10">
+            {/* Question Header */}
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-medium text-muted-foreground">
+                  Question {currentQuestionIndex + 1} of {questions.length}
+                </span>
+                <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                  currentQuestion.difficulty === "easy" ? "bg-success/10 text-success" :
+                  currentQuestion.difficulty === "medium" ? "bg-accent/10 text-accent" :
+                  "bg-destructive/10 text-destructive"
+                }`}>
+                  {currentQuestion.difficulty}
+                </span>
+                <span className="text-xs text-muted-foreground">{currentQuestion.points} pts</span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => dispatch(toggleFlag(currentQuestion.id))}
+                className={flaggedQuestions.includes(currentQuestion.id) ? "text-accent" : "text-muted-foreground"}
+              >
+                <Flag className={`h-4 w-4 mr-1 ${flaggedQuestions.includes(currentQuestion.id) ? "fill-accent" : ""}`} />
+                {flaggedQuestions.includes(currentQuestion.id) ? "Flagged" : "Flag"}
+              </Button>
+            </div>
+
+            {/* Question Content */}
+            <AnimatePresence mode="wait" custom={direction}>
+              <motion.div
+                key={currentQuestionIndex}
+                custom={direction}
+                variants={questionSlide}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.3, ease: "easeInOut" }}
+              >
+                <div className="card-premium p-6 rounded-2xl mb-8">
+                  <p className="text-lg font-medium text-foreground leading-relaxed">
+                    {currentQuestion.text}
+                  </p>
+                </div>
+
+                {/* Answer Area */}
+                <div className="space-y-3">
+                  {currentQuestion.type === "mcq" || currentQuestion.type === "true-false" ? (
+                    currentQuestion.options?.map((option, i) => {
+                      const isSelected = answers[currentQuestion.id] === i;
+                      return (
+                        <motion.button
+                          key={i}
+                          whileHover={{ scale: 1.01 }}
+                          whileTap={{ scale: 0.99 }}
+                          onClick={() => handleSelectAnswer(i)}
+                          className={`w-full text-left p-4 rounded-xl border-2 transition-all duration-200 flex items-center gap-3 ${
+                            isSelected
+                              ? "border-primary bg-primary/5 shadow-sm"
+                              : "border-border hover:border-primary/30 bg-card"
+                          }`}
+                        >
+                          <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium shrink-0 transition-colors ${
+                            isSelected
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted text-muted-foreground"
+                          }`}>
+                            {isSelected ? (
+                              <CheckCircle className="h-4 w-4" />
+                            ) : (
+                              String.fromCharCode(65 + i)
+                            )}
+                          </div>
+                          <span className={`text-sm ${isSelected ? "text-foreground font-medium" : "text-muted-foreground"}`}>
+                            {option}
+                          </span>
+                        </motion.button>
+                      );
+                    })
+                  ) : (
+                    <Textarea
+                      placeholder="Type your answer here..."
+                      className="min-h-[200px] text-base"
+                      value={(answers[currentQuestion.id] as string) || ""}
+                      onChange={(e) => handleSelectAnswer(e.target.value)}
+                    />
+                  )}
+                </div>
+              </motion.div>
+            </AnimatePresence>
+
+            {/* Navigation */}
+            <div className="flex items-center justify-between mt-8">
+              <Button
+                variant="outline"
+                onClick={() => dispatch(prevQuestion())}
+                disabled={currentQuestionIndex === 0}
+                className="gap-2"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Previous
+              </Button>
+
+              <span className="hidden sm:block text-xs text-muted-foreground">
+                Alt+P / Alt+N for navigation
               </span>
-            )}
+
+              {currentQuestionIndex === questions.length - 1 ? (
+                <Button
+                  onClick={() => setShowSubmitConfirm(true)}
+                  className="gradient-primary text-primary-foreground border-0 gap-2"
+                  disabled={!isOnline}
+                >
+                  <Send className="h-4 w-4" />
+                  {isOnline ? "Submit" : "Offline"}
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => dispatch(nextQuestion())}
+                  className="gradient-primary text-primary-foreground border-0 gap-2"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           </div>
-          <span className="text-xs text-muted-foreground">
-            {answeredCount}/{questions.length} answered
-          </span>
-          <Button
-            size="sm"
-            onClick={() => setShowSubmitConfirm(true)}
-            className="gradient-primary text-primary-foreground border-0"
-            disabled={answeredCount === 0}
-          >
-            Submit
-          </Button>
+
+          {/* Mobile Bottom Bar */}
+          <div className="lg:hidden sticky bottom-0 bg-card border-t border-border px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs">
+              {isOnline ? (
+                pendingSync > 0 ? (
+                  <span className="text-accent flex items-center gap-1">
+                    <Save className="h-3 w-3" /> {pendingSync} pending
+                  </span>
+                ) : (
+                  <span className="text-success flex items-center gap-1">
+                    <CheckCircle className="h-3 w-3" /> ✓ Sent
+                  </span>
+                )
+              ) : (
+                <span className="text-destructive flex items-center gap-1">
+                  <WifiOff className="h-3 w-3" /> ⏳ Saved locally
+                </span>
+              )}
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {answeredCount}/{questions.length} answered
+            </span>
+            <Button
+              size="sm"
+              onClick={() => setShowSubmitConfirm(true)}
+              className="gradient-primary text-primary-foreground border-0"
+              disabled={answeredCount === 0 || !isOnline}
+            >
+              {isOnline ? "Submit" : "Offline"}
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -472,6 +855,13 @@ const TakeExam = () => {
                   </div>
                 </div>
 
+                {!isOnline && (
+                  <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 mb-4 text-sm text-destructive flex items-center gap-2">
+                    <WifiOff className="h-4 w-4 shrink-0" />
+                    <span>You must be online to submit. Answers are saved locally.</span>
+                  </div>
+                )}
+
                 <div className="p-3 rounded-lg bg-muted mb-4 text-sm">
                   <div className="flex justify-between mb-1">
                     <span className="text-muted-foreground">Answered</span>
@@ -498,6 +888,7 @@ const TakeExam = () => {
                   <Button
                     className="flex-1 gradient-primary text-primary-foreground border-0"
                     onClick={handleSubmit}
+                    disabled={!isOnline}
                   >
                     Submit Now
                   </Button>

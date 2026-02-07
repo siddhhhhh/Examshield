@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState } from "react";
-import { BarChart3, Globe, Zap, Shield } from "lucide-react";
+import { motion } from "framer-motion";
+import { BarChart3, Globe, Zap, Shield, TrendingUp, Users } from "lucide-react";
 import { AnimatedCounter } from "@/components/shared/AnimatedCounter";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -7,10 +8,15 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 gsap.registerPlugin(ScrollTrigger);
 
 const stats = [
-  { label: "Exams Conducted", value: 127, suffix: "K+", icon: BarChart3 },
-  { label: "Students Served", value: 500, suffix: "K+", icon: Globe },
-  { label: "Uptime", value: 99.9, suffix: "%", icon: Zap, decimals: 1 },
-  { label: "Zero Data Loss", value: 100, suffix: "%", icon: Shield },
+  { label: "Exams Conducted", value: 127, suffix: "K+", icon: BarChart3, color: "primary" },
+  { label: "Students Served", value: 500, suffix: "K+", icon: Users, color: "accent" },
+  { label: "Platform Uptime", value: 99.9, suffix: "%", icon: Zap, decimals: 1, color: "success" },
+  { label: "Zero Data Loss", value: 100, suffix: "%", icon: Shield, color: "primary" },
+];
+
+const achievements = [
+  { icon: Globe, label: "Countries", value: "45+" },
+  { icon: TrendingUp, label: "Growth YoY", value: "180%" },
 ];
 
 export const StatsSection = () => {
@@ -23,15 +29,10 @@ export const StatsSection = () => {
     const ctx = gsap.context(() => {
       const items = sectionRef.current!.querySelectorAll(".stat-card");
 
-      // Staggered entrance tied to scroll
       items.forEach((item, i) => {
         gsap.fromTo(
           item,
-          {
-            opacity: 0,
-            y: 50,
-            scale: 0.9,
-          },
+          { opacity: 0, y: 40, scale: 0.95 },
           {
             opacity: 1,
             y: 0,
@@ -49,44 +50,80 @@ export const StatsSection = () => {
           }
         );
       });
-
-      // Slight parallax offset per card
-      items.forEach((item, i) => {
-        gsap.to(item, {
-          y: -(5 + i * 5),
-          ease: "none",
-          scrollTrigger: {
-            trigger: sectionRef.current,
-            start: "top bottom",
-            end: "bottom top",
-            scrub: true,
-          },
-        });
-      });
     }, sectionRef);
 
     return () => ctx.revert();
   }, []);
 
   return (
-    <section id="stats" ref={sectionRef} className="px-6 py-28 max-w-7xl mx-auto">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-        {stats.map((stat, i) => (
-          <div
-            key={i}
-            className="stat-card space-y-1"
-            style={{ opacity: 0, perspective: "600px" }}
-          >
-            <div className="inline-block">
-              <stat.icon className="h-6 w-6 text-primary mx-auto mb-2" />
-            </div>
-            <div className="text-3xl md:text-4xl font-bold text-gradient">
-              {isVisible && <AnimatedCounter to={stat.value} decimals={stat.decimals} />}
-              {stat.suffix}
-            </div>
-            <div className="text-sm text-muted-foreground">{stat.label}</div>
-          </div>
-        ))}
+    <section id="stats" ref={sectionRef} className="px-6 py-32 max-w-7xl mx-auto relative">
+      {/* Background */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary/5 rounded-full blur-[150px]" />
+      </div>
+
+      <div className="relative z-10">
+        {/* Header */}
+        <motion.div
+          initial={{ opacity: 0, y: 30 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: "-100px" }}
+          className="text-center mb-16"
+        >
+          <span className="inline-block px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wide bg-accent/10 text-accent border border-accent/20 mb-6">
+            By the Numbers
+          </span>
+          <h2 className="text-4xl md:text-5xl font-bold text-foreground">
+            Proven at{" "}
+            <span className="text-gradient">Scale</span>
+          </h2>
+        </motion.div>
+
+        {/* Main Stats Grid */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+          {stats.map((stat, i) => (
+            <motion.div
+              key={i}
+              whileHover={{ y: -8, scale: 1.02 }}
+              className="stat-card group"
+              style={{ opacity: 0 }}
+            >
+              <div className="h-full p-6 md:p-8 rounded-2xl border border-border bg-card/80 backdrop-blur-sm text-center relative overflow-hidden">
+                {/* Hover effect */}
+                <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-accent/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                
+                <div className="relative z-10">
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary/10 to-primary/5 flex items-center justify-center mx-auto mb-4 group-hover:scale-110 transition-transform">
+                    <stat.icon className={`h-6 w-6 text-${stat.color}`} />
+                  </div>
+                  <div className="text-4xl md:text-5xl font-bold text-gradient mb-2">
+                    {isVisible && <AnimatedCounter to={stat.value} decimals={stat.decimals} />}
+                    {stat.suffix}
+                  </div>
+                  <div className="text-sm text-muted-foreground font-medium">{stat.label}</div>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+
+        {/* Secondary Stats */}
+        <div className="flex flex-wrap justify-center gap-8">
+          {achievements.map((item, i) => (
+            <motion.div
+              key={i}
+              initial={{ opacity: 0, x: i === 0 ? -20 : 20 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true }}
+              transition={{ delay: 0.3 + i * 0.1 }}
+              className="flex items-center gap-3 px-6 py-3 rounded-full border border-border bg-card/50 backdrop-blur-sm"
+            >
+              <item.icon className="h-5 w-5 text-primary" />
+              <span className="text-sm text-muted-foreground">{item.label}</span>
+              <span className="font-bold text-foreground">{item.value}</span>
+            </motion.div>
+          ))}
+        </div>
       </div>
     </section>
   );

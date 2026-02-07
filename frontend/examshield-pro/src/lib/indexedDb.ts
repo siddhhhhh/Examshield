@@ -4,6 +4,8 @@
  * Uses the `idb` library for a promise-based API over IndexedDB.
  * The "answers" object store is the single source of truth —
  * React state is always hydrated from here on page load.
+ *
+ * Also stores connection logs for instructor/admin visibility.
  */
 
 import { openDB, type IDBPDatabase } from "idb";
@@ -13,19 +15,38 @@ export interface StoredAnswer {
   /** Composite key: `${attemptId}_${questionId}` */
   id: string;
   attemptId: string;
+  studentId: string;
   questionId: string;
-  /** The student's answer text */
+  /** The student's answer (string for essay, stringified index for MCQ) */
   answer: string;
   /** Unix timestamp of last edit */
   lastUpdated: number;
-  /** False while offline, set to true after "sync" */
-  synced: boolean;
+  /** "synced" after server sync, "pending" while offline */
+  status: "synced" | "pending";
+}
+
+export interface ConnectionLog {
+  id: string;
+  studentId: string;
+  attemptId: string;
+  event: "offline" | "online";
+  timestamp: number;
+}
+
+// ── ExamState Schema (Timer Persistence) ────────────────────
+export interface ExamState {
+  attemptId: string;
+  remainingTime: number;
+  lastSeenAt: number;
+  currentQuestionIndex: number;
 }
 
 // ── Constants ───────────────────────────────────────────────
 const DB_NAME = "ExamShieldDB";
-const DB_VERSION = 1;
-const STORE_NAME = "answers";
+const DB_VERSION = 3;
+const ANSWERS_STORE = "answers";
+const LOGS_STORE = "connectionLogs";
+const EXAM_STATE_STORE = "examState";
 
 // ── Singleton DB Instance ───────────────────────────────────
 let dbPromise: Promise<IDBPDatabase> | null = null;
@@ -33,14 +54,23 @@ let dbPromise: Promise<IDBPDatabase> | null = null;
 function getDb(): Promise<IDBPDatabase> {
   if (!dbPromise) {
     dbPromise = openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, oldVersion) {
         // Create the "answers" object store with `id` as keyPath
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
-          // Index by attemptId so we can fetch all answers for one exam attempt
+        if (!db.objectStoreNames.contains(ANSWERS_STORE)) {
+          const store = db.createObjectStore(ANSWERS_STORE, { keyPath: "id" });
           store.createIndex("by-attempt", "attemptId");
-          // Index by synced flag to quickly count pending answers
-          store.createIndex("by-synced", "synced");
+          store.createIndex("by-status", "status");
+          store.createIndex("by-student", "studentId");
+        }
+        // Create the "connectionLogs" store
+        if (!db.objectStoreNames.contains(LOGS_STORE)) {
+          const logStore = db.createObjectStore(LOGS_STORE, { keyPath: "id" });
+          logStore.createIndex("by-attempt", "attemptId");
+          logStore.createIndex("by-student", "studentId");
+        }
+        // v3: Create the "examState" store for timer persistence
+        if (!db.objectStoreNames.contains(EXAM_STATE_STORE)) {
+          db.createObjectStore(EXAM_STATE_STORE, { keyPath: "attemptId" });
         }
       },
     });
@@ -48,7 +78,7 @@ function getDb(): Promise<IDBPDatabase> {
   return dbPromise;
 }
 
-// ── CRUD Operations ─────────────────────────────────────────
+// ── Answer CRUD ─────────────────────────────────────────────
 
 /**
  * Save or update a single answer.
@@ -56,7 +86,7 @@ function getDb(): Promise<IDBPDatabase> {
  */
 export async function saveAnswer(answer: StoredAnswer): Promise<void> {
   const db = await getDb();
-  await db.put(STORE_NAME, answer);
+  await db.put(ANSWERS_STORE, answer);
 }
 
 /**
@@ -67,34 +97,35 @@ export async function getAnswersByAttempt(
   attemptId: string
 ): Promise<StoredAnswer[]> {
   const db = await getDb();
-  return db.getAllFromIndex(STORE_NAME, "by-attempt", attemptId);
+  return db.getAllFromIndex(ANSWERS_STORE, "by-attempt", attemptId);
 }
 
 /**
  * Count answers that have not been synced yet.
- * Drives the "X answers pending sync" counter.
  */
-export async function getPendingSyncCount(
+export async function getPendingCount(
   attemptId: string
 ): Promise<number> {
   const answers = await getAnswersByAttempt(attemptId);
-  return answers.filter((a) => !a.synced).length;
+  return answers.filter((a) => a.status === "pending").length;
 }
 
 /**
  * Mark all answers for an attempt as synced.
- * Called when connection is restored (simulated in demo).
+ * Called when connection is restored.
  */
 export async function markAllSynced(attemptId: string): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(STORE_NAME, "readwrite");
+  const tx = db.transaction(ANSWERS_STORE, "readwrite");
   const store = tx.objectStore(tx.objectStoreNames[0]);
   const index = store.index("by-attempt");
   let cursor = await index.openCursor(attemptId);
 
   while (cursor) {
-    const record = { ...cursor.value, synced: true };
-    await cursor.update(record);
+    if (cursor.value.status === "pending") {
+      const record = { ...cursor.value, status: "synced" };
+      await cursor.update(record);
+    }
     cursor = await cursor.continue();
   }
 
@@ -102,11 +133,11 @@ export async function markAllSynced(attemptId: string): Promise<void> {
 }
 
 /**
- * Delete all answers for an attempt (reset demo).
+ * Delete all answers for an attempt (reset).
  */
 export async function clearAttemptAnswers(attemptId: string): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(STORE_NAME, "readwrite");
+  const tx = db.transaction(ANSWERS_STORE, "readwrite");
   const store = tx.objectStore(tx.objectStoreNames[0]);
   const index = store.index("by-attempt");
   let cursor = await index.openCursor(attemptId);
@@ -124,5 +155,79 @@ export async function clearAttemptAnswers(attemptId: string): Promise<void> {
  */
 export async function getAnswer(id: string): Promise<StoredAnswer | undefined> {
   const db = await getDb();
-  return db.get(STORE_NAME, id);
+  return db.get(ANSWERS_STORE, id);
+}
+
+// ── Connection Logs ─────────────────────────────────────────
+
+/**
+ * Log an online/offline event for an exam attempt.
+ */
+export async function addConnectionLog(log: ConnectionLog): Promise<void> {
+  const db = await getDb();
+  await db.put(LOGS_STORE, log);
+}
+
+/**
+ * Get all connection logs for an attempt.
+ */
+export async function getConnectionLogs(
+  attemptId: string
+): Promise<ConnectionLog[]> {
+  const db = await getDb();
+  return db.getAllFromIndex(LOGS_STORE, "by-attempt", attemptId);
+}
+
+/**
+ * Get all connection logs for a student.
+ */
+export async function getConnectionLogsByStudent(
+  studentId: string
+): Promise<ConnectionLog[]> {
+  const db = await getDb();
+  return db.getAllFromIndex(LOGS_STORE, "by-student", studentId);
+}
+
+/**
+ * Clear connection logs for an attempt.
+ */
+export async function clearConnectionLogs(attemptId: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(LOGS_STORE, "readwrite");
+  const store = tx.objectStore(tx.objectStoreNames[0]);
+  const index = store.index("by-attempt");
+  let cursor = await index.openCursor(attemptId);
+
+  while (cursor) {
+    await cursor.delete();
+    cursor = await cursor.continue();
+  }
+
+  await tx.done;
+}
+
+// ── Exam State Persistence (Timer & Progress) ───────────────
+
+/**
+ * Save exam state (timer, question index) for crash recovery.
+ */
+export async function saveExamState(state: ExamState): Promise<void> {
+  const db = await getDb();
+  await db.put(EXAM_STATE_STORE, state);
+}
+
+/**
+ * Get exam state for an attempt.
+ */
+export async function getExamState(attemptId: string): Promise<ExamState | undefined> {
+  const db = await getDb();
+  return db.get(EXAM_STATE_STORE, attemptId);
+}
+
+/**
+ * Clear exam state after submission.
+ */
+export async function clearExamState(attemptId: string): Promise<void> {
+  const db = await getDb();
+  await db.delete(EXAM_STATE_STORE, attemptId);
 }

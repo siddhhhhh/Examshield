@@ -100,6 +100,24 @@ const dataSlice = createSlice({
     addExamAttempt(state, action: PayloadAction<ExamAttempt>) {
       state.examAttempts.push(action.payload);
     },
+    /** Update attempt with manual grading scores */
+    updateAttemptGrading(state, action: PayloadAction<{
+      attemptId: string;
+      score: number;
+      manualScores: Record<string, number>;
+      gradingStatus: "auto-graded" | "pending-review" | "graded";
+      gradedBy?: string;
+      gradedAt?: string;
+    }>) {
+      const attempt = state.examAttempts.find((a) => a.id === action.payload.attemptId);
+      if (attempt) {
+        attempt.score = action.payload.score;
+        attempt.manualScores = action.payload.manualScores;
+        attempt.gradingStatus = action.payload.gradingStatus;
+        attempt.gradedBy = action.payload.gradedBy;
+        attempt.gradedAt = action.payload.gradedAt;
+      }
+    },
 
     // ── Audit Events ──────────────────
     addAuditEvent(state, action: PayloadAction<AuditEvent>) {
@@ -123,7 +141,7 @@ const dataSlice = createSlice({
 export const {
   addExam, updateExam, deleteExam, archiveExam, duplicateExam,
   addQuestion, updateQuestion, deleteQuestion, duplicateQuestion,
-  dismissAlert, addExamAttempt, addAuditEvent,
+  dismissAlert, addExamAttempt, updateAttemptGrading, addAuditEvent,
   addCourseMaterial, updateCourseMaterial, deleteCourseMaterial,
 } = dataSlice.actions;
 export default dataSlice.reducer;

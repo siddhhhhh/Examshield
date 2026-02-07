@@ -30,7 +30,6 @@ const navItems: Record<UserRole, NavItem[]> = {
     { label: "Student Responses", icon: Eye, path: "/instructor/responses" },
     { label: "Course Materials", icon: FolderOpen, path: "/instructor/materials" },
     { label: "Audit Logs", icon: ClipboardList, path: "/instructor/audit" },
-    { label: "Offline Demo", icon: WifiOff, path: "/instructor/offline-demo" },
     { label: "Settings", icon: Settings, path: "/settings" },
   ],
   admin: [
@@ -38,6 +37,7 @@ const navItems: Record<UserRole, NavItem[]> = {
     { label: "Users", icon: Users, path: "/admin/users" },
     { label: "System Health", icon: Activity, path: "/admin/health" },
     { label: "Blockchain", icon: Link2, path: "/admin/blockchain" },
+    { label: "Offline Demo", icon: WifiOff, path: "/admin/offline-demo" },
     { label: "Settings", icon: Settings, path: "/settings" },
   ],
 };
@@ -61,7 +61,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
 
   const SidebarContent = ({ onNavClick }: { onNavClick?: () => void }) => (
     <>
-      <nav className="flex-1 px-3 py-2 space-y-1">
+      <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-1 min-h-0">
         {items.map((item) => (
           <NavLink
             key={item.path}
@@ -81,7 +81,7 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
         ))}
       </nav>
 
-      <div className="p-4 border-t border-border">
+      <div className="p-4 border-t border-border shrink-0">
         <div className="flex items-center gap-3 mb-3 px-2">
           <div className="w-9 h-9 rounded-full overflow-hidden shrink-0">
             {user?.avatar ? (
@@ -113,8 +113,8 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   return (
     <div className="min-h-screen flex w-full bg-background">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex flex-col w-64 border-r border-border bg-card shrink-0">
-        <div className="p-6 flex items-center gap-2.5">
+      <aside className="hidden lg:flex flex-col w-64 border-r border-border bg-card shrink-0 h-screen sticky top-0">
+        <div className="p-6 flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-lg gradient-primary flex items-center justify-center">
             <Shield className="h-4.5 w-4.5 text-primary-foreground" />
           </div>

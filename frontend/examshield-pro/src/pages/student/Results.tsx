@@ -135,9 +135,12 @@ const StudentResults = () => {
                         <div className="flex items-center gap-2 mb-1">
                           <h3 className="font-semibold text-foreground truncate">{exam?.title || "Exam"}</h3>
                           <Badge variant="outline" className="text-xs shrink-0">{exam?.courseCode}</Badge>
+                          {attempt.gradingStatus === "pending-review" && (
+                            <Badge variant="outline" className="text-xs shrink-0 bg-accent/10 text-accent border-accent/30">⏳ Pending Review</Badge>
+                          )}
                         </div>
                         <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                          <span>{attempt.score}/{attempt.totalScore} points</span>
+                          <span>{attempt.score}/{attempt.totalScore} points{attempt.gradingStatus === "pending-review" ? " (partial — essays pending)" : ""}</span>
                           <span className="flex items-center gap-1">
                             <Clock className="h-3.5 w-3.5" /> {new Date(attempt.submittedAt).toLocaleDateString()}
                           </span>

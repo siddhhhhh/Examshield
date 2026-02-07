@@ -263,7 +263,7 @@ const Login = () => {
 
           <motion.p variants={fadeInUp} className="text-center text-sm text-muted-foreground mt-6">
             Don&apos;t have an account?{" "}
-            <button className="text-primary hover:underline font-medium">
+            <button onClick={() => navigate("/register")} className="text-primary hover:underline font-medium">
               Sign up
             </button>
           </motion.p>

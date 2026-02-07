@@ -8,6 +8,7 @@ import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
 
 const Index = lazy(() => import("./pages/Index"));
 const Login = lazy(() => import("./pages/Login"));
+const Register = lazy(() => import("./pages/Register"));
 const Settings = lazy(() => import("./pages/Settings"));
 const StudentDashboard = lazy(() => import("./pages/student/Dashboard"));
 const StudentExams = lazy(() => import("./pages/student/Exams"));
@@ -56,6 +57,7 @@ const App = () => (
             {/* Public routes */}
             <Route path="/" element={<Index />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
 
             {/* Shared protected */}
             <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
@@ -75,10 +77,10 @@ const App = () => (
             <Route path="/instructor/materials" element={<ProtectedRoute allowedRoles={["instructor"]}><CourseMaterials /></ProtectedRoute>} />
             <Route path="/instructor/responses" element={<ProtectedRoute allowedRoles={["instructor"]}><StudentResponses /></ProtectedRoute>} />
             <Route path="/instructor/ai-generator" element={<ProtectedRoute allowedRoles={["instructor"]}><AIQuestionGenerator /></ProtectedRoute>} />
-            <Route path="/instructor/offline-demo" element={<ProtectedRoute allowedRoles={["instructor"]}><OfflineDemo /></ProtectedRoute>} />
 
             {/* Admin routes */}
             <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
+            <Route path="/admin/offline-demo" element={<ProtectedRoute allowedRoles={["admin"]}><OfflineDemo /></ProtectedRoute>} />
 
             {/* Exam routes (any authenticated user) */}
             <Route path="/exam/:id" element={<ProtectedRoute><TakeExam /></ProtectedRoute>} />

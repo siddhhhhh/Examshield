@@ -41,7 +41,7 @@ export const LandingNav = () => {
           Log In
         </Button>
         <Button
-          onClick={() => navigate("/login")}
+          onClick={() => navigate("/register")}
           className="gradient-primary text-primary-foreground border-0 hidden sm:inline-flex"
         >
           Get Started

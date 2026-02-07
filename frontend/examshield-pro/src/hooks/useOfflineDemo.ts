@@ -1,5 +1,5 @@
 /**
- * useOfflineDemo — Custom hook for the offline exam demo.
+ * useOfflineDemo — Custom hook for the offline exam demo (Admin page).
  *
  * Responsibilities:
  * 1. Track online/offline status via navigator.onLine + events
@@ -13,7 +13,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import {
   saveAnswer,
   getAnswersByAttempt,
-  getPendingSyncCount,
+  getPendingCount,
   markAllSynced,
   clearAttemptAnswers,
   type StoredAnswer,
@@ -131,7 +131,7 @@ export function useOfflineDemo() {
         });
         setAnswers(hydrated);
 
-        const pending = await getPendingSyncCount(DEMO_ATTEMPT_ID);
+        const pending = await getPendingCount(DEMO_ATTEMPT_ID);
         setPendingSync(pending);
 
         if (stored.length > 0) {
@@ -162,15 +162,16 @@ export function useOfflineDemo() {
       const entry: StoredAnswer = {
         id: `${DEMO_ATTEMPT_ID}_${questionId}`,
         attemptId: DEMO_ATTEMPT_ID,
+        studentId: "demo-student",
         questionId,
         answer,
         lastUpdated: Date.now(),
-        synced: isOnline, // if online, mark as synced; if offline, pending
+        status: isOnline ? "synced" : "pending",
       };
 
       try {
         await saveAnswer(entry);
-        const pending = await getPendingSyncCount(DEMO_ATTEMPT_ID);
+        const pending = await getPendingCount(DEMO_ATTEMPT_ID);
         setPendingSync(pending);
       } catch (err) {
         addEvent(`Failed to save answer for ${questionId}`, "error");

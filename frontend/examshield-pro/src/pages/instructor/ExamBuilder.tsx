@@ -13,7 +13,7 @@ import {
   BookOpen, Eye, Clock, AlertCircle, Sparkles,
 } from "lucide-react";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
-import { addExam } from "@/store/slices/dataSlice";
+import { addExam, addQuestion } from "@/store/slices/dataSlice";
 import { useNavigate } from "react-router-dom";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
@@ -70,8 +70,9 @@ const ExamBuilder = () => {
   const totalSelected = formData.selectedQuestions.length;
 
   const handlePublish = () => {
+    const newId = crypto.randomUUID();
     const newExam = {
-      id: crypto.randomUUID(),
+      id: newId,
       title: formData.title || "Untitled Exam",
       description: formData.description,
       courseCode: formData.courseCode || "GEN100",
@@ -82,9 +83,22 @@ const ExamBuilder = () => {
       instructorId: user?.id || "instructor-1",
     };
     dispatch(addExam(newExam));
+
+    // Clone selected questions and link them to the new exam
+    formData.selectedQuestions.forEach((qId) => {
+      const original = allQuestions.find((q) => q.id === qId);
+      if (original) {
+        dispatch(addQuestion({
+          ...original,
+          id: crypto.randomUUID(),
+          examId: newId,
+        }));
+      }
+    });
+
     toast({
       title: "Exam published! 🎉",
-      description: `"${newExam.title}" is now available for students.`,
+      description: `"${newExam.title}" with ${totalSelected} question${totalSelected !== 1 ? "s" : ""} is now available.`,
     });
     navigate("/instructor/exams");
   };
