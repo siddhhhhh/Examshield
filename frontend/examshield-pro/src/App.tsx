@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
+import { VerificationRequiredRoute } from "@/components/layout/VerificationRequiredRoute";
 
 const Index = lazy(() => import("./pages/Index"));
 const Login = lazy(() => import("./pages/Login"));
@@ -26,6 +27,7 @@ const OfflineDemo = lazy(() => import("./pages/instructor/OfflineDemo"));
 const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
 const TakeExam = lazy(() => import("./pages/exam/TakeExam"));
 const ExamComplete = lazy(() => import("./pages/exam/ExamComplete"));
+const IDVerification = lazy(() => import("./pages/IDVerification"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
@@ -82,8 +84,11 @@ const App = () => (
             <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/offline-demo" element={<ProtectedRoute allowedRoles={["admin"]}><OfflineDemo /></ProtectedRoute>} />
 
-            {/* Exam routes (any authenticated user) */}
-            <Route path="/exam/:id" element={<ProtectedRoute><TakeExam /></ProtectedRoute>} />
+            {/* ID Verification route - must complete before exam */}
+            <Route path="/exam/:id/verify-id" element={<ProtectedRoute><IDVerification /></ProtectedRoute>} />
+            
+            {/* Exam routes (any authenticated user) - ID verification required */}
+            <Route path="/exam/:id" element={<ProtectedRoute><VerificationRequiredRoute><TakeExam /></VerificationRequiredRoute></ProtectedRoute>} />
             <Route path="/exam/:id/complete" element={<ProtectedRoute><ExamComplete /></ProtectedRoute>} />
 
             <Route path="*" element={<NotFound />} />

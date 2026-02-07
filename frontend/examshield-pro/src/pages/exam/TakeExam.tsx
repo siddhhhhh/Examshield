@@ -7,6 +7,7 @@ import {
   goToQuestion, nextQuestion, prevQuestion, tick, submitExam, restoreState,
 } from "@/store/slices/examSlice";
 import { addExamAttempt, addAuditEvent } from "@/store/slices/dataSlice";
+import { clearVerification } from "@/store/slices/verificationSlice";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { useExamPersistence } from "@/hooks/useExamPersistence";
 import { useExamProctor } from "@/hooks/useExamProctor";
@@ -106,6 +107,14 @@ const TakeExam = () => {
       }
     }
   }, [id, examStatus, dispatch, allExams, allQuestions, user?.id]);
+
+  // CLEAR verification AFTER proctoring is ready and exam starts
+  // This ensures the student must verify ID again for next exam attempt
+  useEffect(() => {
+    if (examStatus === "in-progress" && proctoringReady) {
+      dispatch(clearVerification());
+    }
+  }, [examStatus, proctoringReady, dispatch]);
 
   // Mark as initialized after exam starts
   useEffect(() => {
@@ -261,7 +270,10 @@ const TakeExam = () => {
               <Button
                 onClick={async () => {
                   const granted = await requestPermission();
-                  if (granted) setProctoringReady(true);
+                  if (granted) {
+                    // Auto-start exam immediately after permissions granted
+                    setProctoringReady(true);
+                  }
                 }}
                 className="w-full gradient-primary text-primary-foreground border-0 h-11"
               >
@@ -269,19 +281,24 @@ const TakeExam = () => {
                 Enable Camera & Microphone
               </Button>
             )}
-            {permissionStatus === "granted" && (
-              <Button
-                onClick={() => setProctoringReady(true)}
-                className="w-full gradient-primary text-primary-foreground border-0 h-11"
-              >
-                <ShieldCheck className="h-4 w-4 mr-2" />
-                Start Exam
-              </Button>
+            {permissionStatus === "granted" && !proctoringReady && (
+              <div className="text-center py-4">
+                <div className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                  <span>Starting exam...</span>
+                </div>
+              </div>
             )}
             {permissionStatus === "denied" && (
               <div className="space-y-3">
                 <Button
-                  onClick={requestPermission}
+                  onClick={async () => {
+                    const granted = await requestPermission();
+                    if (granted) {
+                      // Auto-start exam immediately after permissions granted
+                      setProctoringReady(true);
+                    }
+                  }}
                   variant="outline"
                   className="w-full h-11"
                 >

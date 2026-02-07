@@ -5,6 +5,7 @@ import authReducer from "./slices/authSlice";
 import examReducer from "./slices/examSlice";
 import uiReducer from "./slices/uiSlice";
 import dataReducer from "./slices/dataSlice";
+import verificationReducer from "./slices/verificationSlice";
 
 const authPersistConfig = {
   key: "examshield-auth",
@@ -17,11 +18,17 @@ const dataPersistConfig = {
   storage,
 };
 
+const verificationPersistConfig = {
+  key: "examshield-verification",
+  storage,
+};
+
 const rootReducer = combineReducers({
   auth: persistReducer(authPersistConfig, authReducer),
   exam: examReducer,
   ui: uiReducer,
   data: persistReducer(dataPersistConfig, dataReducer),
+  verification: persistReducer(verificationPersistConfig, verificationReducer),
 });
 
 export const store = configureStore({
