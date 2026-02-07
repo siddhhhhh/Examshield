@@ -24,6 +24,9 @@ const StudentResponses = lazy(() => import("./pages/instructor/StudentResponses"
 const AIQuestionGenerator = lazy(() => import("./pages/instructor/AIQuestionGenerator"));
 const OfflineDemo = lazy(() => import("./pages/instructor/OfflineDemo"));
 const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
+const AdminUsers = lazy(() => import("./pages/admin/Users"));
+const AdminHealth = lazy(() => import("./pages/admin/Health"));
+const AdminBlockchain = lazy(() => import("./pages/admin/Blockchain"));
 const TakeExam = lazy(() => import("./pages/exam/TakeExam"));
 const ExamComplete = lazy(() => import("./pages/exam/ExamComplete"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -80,6 +83,9 @@ const App = () => (
 
             {/* Admin routes */}
             <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
+            <Route path="/admin/users" element={<ProtectedRoute allowedRoles={["admin"]}><AdminUsers /></ProtectedRoute>} />
+            <Route path="/admin/health" element={<ProtectedRoute allowedRoles={["admin"]}><AdminHealth /></ProtectedRoute>} />
+            <Route path="/admin/blockchain" element={<ProtectedRoute allowedRoles={["admin"]}><AdminBlockchain /></ProtectedRoute>} />
             <Route path="/admin/offline-demo" element={<ProtectedRoute allowedRoles={["admin"]}><OfflineDemo /></ProtectedRoute>} />
 
             {/* Exam routes (any authenticated user) */}

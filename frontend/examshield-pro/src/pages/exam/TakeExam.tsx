@@ -75,11 +75,72 @@ const TakeExam = () => {
     studentId: user?.id || "anonymous",
   });
 
+  // ── Check for saved exam state BEFORE initializing ────────
+  useEffect(() => {
+    if (examStatus === "idle" && id && !hasInitialized.current) {
+      async function checkForSavedState() {
+        try {
+          const { getExamState } = await import("@/lib/indexedDb");
+          const savedState = await getExamState(attemptId);
+          
+          if (savedState && savedState.examId === id && savedState.exam && savedState.questions && savedState.questions.length > 0) {
+            // Restore from saved state - use the exact same question order
+            const exam = savedState.exam;
+            const questions = savedState.questions; // Use saved order, don't reshuffle
+            
+            dispatch(startExam({ exam, questions }));
+            
+            // Restore timer and question index immediately
+            const now = Date.now();
+            const downtime = Math.floor((now - savedState.lastSeenAt) / 1000);
+            const gracePeriod = 30;
+            let restoredTime = savedState.remainingTime;
+            
+            if (downtime > gracePeriod) {
+              const excess = downtime - gracePeriod;
+              restoredTime = Math.max(0, savedState.remainingTime - excess);
+            }
+            
+            // Use setTimeout to ensure exam is started before restoring state
+            setTimeout(() => {
+              dispatch(restoreState({ 
+                remainingTime: restoredTime, 
+                currentQuestionIndex: Math.min(savedState.currentQuestionIndex, questions.length - 1)
+              }));
+            }, 100);
+            
+            setWasRestored(true);
+            setTimeout(() => setWasRestored(false), 5000);
+            hasInitialized.current = true;
+            return;
+          }
+        } catch (error) {
+          console.error("Error checking saved state:", error);
+        }
+        
+        // No saved state found - initialize new exam
+        const exam = allExams.find((e) => e.id === id);
+        const examQuestions = allQuestions.filter((q) => q.examId === id);
+        if (exam && examQuestions.length > 0) {
+          const seed = `${user?.id || "anon"}-${id}`;
+          const shuffled = seededShuffle(examQuestions, seed);
+          dispatch(startExam({ exam, questions: shuffled }));
+          hasInitialized.current = true;
+        }
+      }
+      
+      checkForSavedState();
+    }
+  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id, attemptId]);
+
   // ── Timer persistence hook (crash/refresh recovery) ───────
   const { clearState: clearExamPersistence } = useExamPersistence({
     attemptId,
     remainingTime: timeRemaining,
     currentQuestionIndex,
+    examId: id || "",
+    exam: currentExam,
+    questions: questions,
     gracePeriod: 30, // 30 seconds grace period
     onRestore: useCallback((restoredTime: number, restoredIndex: number) => {
       if (hasInitialized.current && examStatus === "in-progress") {
@@ -90,22 +151,6 @@ const TakeExam = () => {
       }
     }, [dispatch, examStatus]),
   });
-
-  // Initialize exam from Redux data store (instructor-created exams)
-  // Uses seed-based deterministic shuffle for fairness
-  useEffect(() => {
-    if (examStatus === "idle" && id) {
-      const exam = allExams.find((e) => e.id === id);
-      const examQuestions = allQuestions.filter((q) => q.examId === id);
-      if (exam && examQuestions.length > 0) {
-        // Deterministic shuffle: same student+exam always gets same order
-        const seed = `${user?.id || "anon"}-${id}`;
-        const shuffled = seededShuffle(examQuestions, seed);
-        dispatch(startExam({ exam, questions: shuffled }));
-        hasInitialized.current = true;
-      }
-    }
-  }, [id, examStatus, dispatch, allExams, allQuestions, user?.id]);
 
   // Mark as initialized after exam starts
   useEffect(() => {
