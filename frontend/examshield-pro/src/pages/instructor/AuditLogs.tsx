@@ -30,6 +30,11 @@ const eventConfig: Record<AuditEvent["type"], { label: string; icon: React.Eleme
   "camera-on": { label: "Camera On", icon: Camera, color: "text-success", bgColor: "bg-success/10" },
   "proctoring-start": { label: "Proctoring Started", icon: Video, color: "text-success", bgColor: "bg-success/10" },
   "proctoring-denied": { label: "Proctoring Denied", icon: ShieldOff, color: "text-destructive", bgColor: "bg-destructive/10" },
+  "fullscreen-requested": { label: "Fullscreen Requested", icon: Monitor, color: "text-secondary", bgColor: "bg-secondary/10" },
+  "fullscreen-entered": { label: "Fullscreen Entered", icon: Shield, color: "text-success", bgColor: "bg-success/10" },
+  "fullscreen-exit-attempt": { label: "⚠️ Fullscreen Exit", icon: ShieldOff, color: "text-destructive", bgColor: "bg-destructive/10" },
+  "fullscreen-warning-shown": { label: "⚠️ Warning Displayed", icon: Flag, color: "text-accent", bgColor: "bg-accent/10" },
+  "exam-terminated-fullscreen": { label: "🚫 Exam Terminated", icon: ShieldOff, color: "text-destructive", bgColor: "bg-destructive/10" },
 };
 
 const AuditLogs = () => {

@@ -92,6 +92,9 @@ const dataSlice = createSlice({
     },
 
     // ── Integrity Alerts ──────────────
+    addIntegrityAlert(state, action: PayloadAction<IntegrityAlert>) {
+      state.integrityAlerts.push(action.payload);
+    },
     dismissAlert(state, action: PayloadAction<string>) {
       state.integrityAlerts = state.integrityAlerts.filter((a) => a.id !== action.payload);
     },
@@ -141,7 +144,7 @@ const dataSlice = createSlice({
 export const {
   addExam, updateExam, deleteExam, archiveExam, duplicateExam,
   addQuestion, updateQuestion, deleteQuestion, duplicateQuestion,
-  dismissAlert, addExamAttempt, updateAttemptGrading, addAuditEvent,
+  addIntegrityAlert, dismissAlert, addExamAttempt, updateAttemptGrading, addAuditEvent,
   addCourseMaterial, updateCourseMaterial, deleteCourseMaterial,
 } = dataSlice.actions;
 export default dataSlice.reducer;

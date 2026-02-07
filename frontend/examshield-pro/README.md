@@ -34,6 +34,9 @@ ExamShield is a **commercial-grade online examination platform** designed to ens
 - 👥 **Three-role architecture** — Student, Instructor, Admin with dedicated dashboards
 - 🎨 **Premium UI** — Cinematic animations via Framer Motion, GSAP ScrollTrigger, and Lenis smooth scrolling
 - 📊 **Real-time monitoring** — Instructors can track student connectivity and integrity events live
+- 🖥️ **Fullscreen Lockdown** — Enforced fullscreen mode with automatic termination on violations
+- 📹 **Audio/Video Proctoring** — Camera and microphone monitoring throughout exams
+- 🔐 **ID Verification** — Face recognition and ID document verification before exams
 
 ---
 
@@ -611,6 +614,53 @@ Promise-based wrapper over IndexedDB using the `idb` library:
 - `markAllSynced()` — Batch update after successful sync
 - `addConnectionLog()` — Track network events
 - `getPendingCount()` — Count unsynced answers
+
+---
+
+## Fullscreen Lockdown Feature
+
+ExamShield enforces **fullscreen mode** during exams to maintain exam integrity and prevent access to unauthorized resources.
+
+### How It Works
+
+1. **Pre-Exam Confirmation**: After camera/microphone permissions, students must acknowledge fullscreen requirements
+2. **Mandatory Fullscreen**: Exam timer only starts after fullscreen is activated
+3. **Continuous Monitoring**: Real-time detection of fullscreen exits via multiple methods:
+   - Fullscreen API events
+   - ESC and F11 key blocking
+   - Tab visibility monitoring
+   - Window blur detection
+4. **Progressive Enforcement**:
+   - **First Exit**: Warning modal with 10-second countdown to return
+   - **Second Exit**: Automatic exam termination and submission
+5. **Tamper-Proof Logging**: All fullscreen events logged to audit trail
+
+### Key Components
+
+- **FullscreenConfirmModal**: Pre-exam acknowledgment and browser compatibility checking
+- **FullscreenExitWarningModal**: First violation warning with countdown
+- **FullscreenStatusIndicator**: Real-time fullscreen status display
+- **useFullscreenLockdown**: Core monitoring hook with cross-browser support
+
+### Browser Support
+
+| Browser | Support | Notes |
+|---------|---------|-------|
+| Chrome 90+ | ✅ Full | Recommended |
+| Firefox 88+ | ✅ Full | Recommended |
+| Edge 90+ | ✅ Full | Recommended |
+| Safari 13+ | ⚠️ Limited | iOS restrictions apply |
+
+### Mobile Considerations
+
+- Limited fullscreen API support on mobile browsers
+- Alternative monitoring via visibility change events
+- Desktop browsers strongly recommended for exams
+
+### Documentation
+
+- **Detailed Guide**: See [FULLSCREEN-LOCKDOWN-FEATURE.md](FULLSCREEN-LOCKDOWN-FEATURE.md)
+- **Quick Start**: See [FULLSCREEN-QUICKSTART.md](FULLSCREEN-QUICKSTART.md)
 
 ---
 

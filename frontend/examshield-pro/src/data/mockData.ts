@@ -59,7 +59,9 @@ export interface AuditEvent {
   type:
     | "start" | "answer" | "resume" | "offline" | "online" | "submit" | "flag"
     | "tab-switch" | "copy-attempt" | "paste-attempt"
-    | "camera-off" | "camera-on" | "proctoring-start" | "proctoring-denied";
+    | "camera-off" | "camera-on" | "proctoring-start" | "proctoring-denied"
+    | "fullscreen-requested" | "fullscreen-entered" | "fullscreen-exit-attempt"
+    | "fullscreen-warning-shown" | "exam-terminated-fullscreen";
   timestamp: string;
   details: string;
   hash: string;

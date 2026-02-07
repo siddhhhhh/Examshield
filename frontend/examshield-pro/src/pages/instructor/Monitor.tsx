@@ -16,7 +16,7 @@ import { studentMonitorData, type StudentMonitor } from "@/data/mockData";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 
 const LiveMonitor = () => {
-  const { exams } = useAppSelector((s) => s.data);
+  const { exams, integrityAlerts } = useAppSelector((s) => s.data);
   const [selectedStudent, setSelectedStudent] = useState<StudentMonitor | null>(null);
 
   const activeExam = exams.find((e) => e.status === "in-progress");
@@ -172,6 +172,77 @@ const LiveMonitor = () => {
                     <p className="text-xs text-muted-foreground mt-1">Tab switch detected — possible integrity violation</p>
                   </div>
                 )}
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+        
+        {/* Real-time Integrity Alerts Section */}
+        {integrityAlerts.length > 0 && (
+          <motion.div variants={fadeInUp}>
+            <Card className="card-premium border-0">
+              <CardHeader>
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <AlertTriangle className="h-5 w-5 text-accent" />
+                  Integrity Alerts ({integrityAlerts.length})
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {integrityAlerts.slice(0, 10).map((alert) => (
+                  <div
+                    key={alert.id}
+                    className={`p-4 rounded-xl border ${
+                      alert.severity === "critical"
+                        ? "border-destructive/50 bg-destructive/5"
+                        : alert.severity === "warning"
+                        ? "border-accent/50 bg-accent/5"
+                        : "border-secondary/30 bg-secondary/5"
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className={`p-2 rounded-lg ${
+                        alert.severity === "critical"
+                          ? "bg-destructive/20"
+                          : alert.severity === "warning"
+                          ? "bg-accent/20"
+                          : "bg-secondary/20"
+                      }`}>
+                        <AlertTriangle className={`h-4 w-4 ${
+                          alert.severity === "critical"
+                            ? "text-destructive"
+                            : alert.severity === "warning"
+                            ? "text-accent"
+                            : "text-secondary"
+                        }`} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          <Badge
+                            variant="outline"
+                            className={`text-xs ${
+                              alert.severity === "critical"
+                                ? "border-destructive/30 text-destructive"
+                                : alert.severity === "warning"
+                                ? "border-accent/30 text-accent"
+                                : "border-secondary/30 text-secondary"
+                            }`}
+                          >
+                            {alert.severity.toUpperCase()}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">
+                            {new Date(alert.timestamp).toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-foreground mb-1">
+                          {alert.studentName} — {alert.examTitle}
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          {alert.message}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </CardContent>
             </Card>
           </motion.div>
