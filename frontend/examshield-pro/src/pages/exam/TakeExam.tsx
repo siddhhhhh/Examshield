@@ -172,7 +172,7 @@ const TakeExam = () => {
     },
   });
 
-  // ── Offline-first sync hook ───────────────────────────────
+  // ── Offline-first sync hook (IndexedDB → server when back online) ───────
   const {
     isOnline,
     isHydrated,
@@ -183,6 +183,12 @@ const TakeExam = () => {
   } = useOfflineSync({
     attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
+    syncPendingToServer:
+      accessToken && backendAttemptId
+        ? async (payload) => {
+            await attemptsApi.batchSyncAnswers(accessToken, backendAttemptId, payload);
+          }
+        : undefined,
   });
 
   // ── API: resume in-progress or prepare pre-start ─────────
@@ -600,14 +606,14 @@ const TakeExam = () => {
   const answeredCount = Object.keys(answers).length;
   const progress = (answeredCount / questions.length) * 100;
 
-  // ── Answer handler: IndexedDB first, then Redux ───────────
+  // ── Answer handler: IndexedDB first (with version), then Redux, then server when online ──
   const handleSelectAnswer = (answer: string | number) => {
     dispatch(selectAnswer({ questionId: currentQuestion.id, answer }));
-    persistAnswer(currentQuestion.id, answer);
+    const v = (answerVersionRef.current[currentQuestion.id] ?? 0) + 1;
+    answerVersionRef.current[currentQuestion.id] = v;
+    persistAnswer(currentQuestion.id, answer, v);
     dispatch(setSaveStatus("saving"));
     if (backendAttemptId && accessToken) {
-      const v = (answerVersionRef.current[currentQuestion.id] ?? 0) + 1;
-      answerVersionRef.current[currentQuestion.id] = v;
       attemptsApi
         .saveAnswer(accessToken, backendAttemptId, {
           questionId: currentQuestion.id,
