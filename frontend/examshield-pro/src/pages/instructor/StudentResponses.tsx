@@ -458,11 +458,10 @@ const StudentResponses = () => {
               <Card key={answer.id} className="card-premium border-0">
                 <CardContent className="p-5">
                   <div className="flex items-start gap-3">
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-sm font-bold ${
-                      isCorrect === true ? "bg-success/10 text-success" :
-                      isCorrect === false ? "bg-destructive/10 text-destructive" :
-                      "bg-muted text-muted-foreground"
-                    }`}>
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-sm font-bold ${isCorrect === true ? "bg-success/10 text-success" :
+                        isCorrect === false ? "bg-destructive/10 text-destructive" :
+                          "bg-muted text-muted-foreground"
+                      }`}>
                       {i + 1}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -489,8 +488,8 @@ const StudentResponses = () => {
                           <p className="text-sm text-foreground">
                             {answer.answerData != null
                               ? (typeof answer.answerData === "object" && answer.answerData !== null
-                                  ? JSON.stringify(answer.answerData)
-                                  : String(answer.answerData))
+                                ? JSON.stringify(answer.answerData)
+                                : String(answer.answerData))
                               : (answer.answerText || "No answer")}
                           </p>
                           {answer.isCorrect !== null && (

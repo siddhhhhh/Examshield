@@ -220,7 +220,7 @@ const AIQuestionGenerator = () => {
     {
       id: "welcome",
       role: "assistant",
-      content: `Hello! I'm your **AI Question Generator** powered by Gemini. I create exam questions from your course topics.
+      content: `Hello! I'm your **AI Question Generator**. I create exam questions from your course topics.
 
 **How to use:**
 1. Select a **Question Bank**

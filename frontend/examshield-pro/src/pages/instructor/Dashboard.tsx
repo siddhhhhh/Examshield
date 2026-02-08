@@ -15,56 +15,51 @@ import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
 import * as api from "@/lib/api";
 import { DeleteConfirmDialog } from "@/components/shared/DeleteConfirmDialog";
+import { setExams } from "@/store/slices/dataSlice";
+import { apiExamToExam } from "@/lib/examUtils";
+import type { Exam } from "@/data/mockData";
 
 const InstructorDashboard = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const accessToken = useAppSelector((s) => s.auth.accessToken);
+  const exams = useAppSelector((s) => s.data.exams);
 
-  const [exams, setExams] = useState<api.ApiExam[]>([]);
   const [violations, setViolations] = useState<api.IntegrityViolation[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const fetchData = useCallback(async () => {
     if (!accessToken) return;
     setLoading(true);
+    let examsList: api.ApiExam[] = [];
     try {
-      const [examsList, allViolations] = await Promise.all([
-        api.listExams(accessToken),
-        Promise.all(
-          (await api.listExams(accessToken))
-            .filter((e) => e.isPublished)
-            .map((e) => api.listViolationsForExam(accessToken, e.id).catch(() => []))
-        ).then((arr) => arr.flat()),
-      ]);
-      setExams(Array.isArray(examsList) ? examsList : []);
-      setViolations(allViolations);
+      const list = await api.listExams(accessToken);
+      examsList = Array.isArray(list) ? list : [];
+      dispatch(setExams(examsList.map(apiExamToExam)));
     } catch (e) {
       toast({ title: "Failed to load data", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
     } finally {
       setLoading(false);
     }
-  }, [accessToken]);
+    // Fetch violations separately so a failure here does not leave stats at zero
+    try {
+      const published = examsList.filter((e) => e.isPublished);
+      const violationArrays = await Promise.all(
+        published.map((e) => api.listViolationsForExam(accessToken, e.id).catch(() => []))
+      );
+      setViolations(violationArrays.flat());
+    } catch {
+      setViolations([]);
+    }
+  }, [accessToken, dispatch]);
 
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
 
-  const now = new Date();
-  const activeExams = exams.filter((e) => {
-    if (!e.isPublished) return false;
-    const start = new Date(e.startTime);
-    const end = new Date(e.endTime);
-    return start <= now && end >= now;
-  });
-
-  const upcomingExams = exams.filter((e) => {
-    if (!e.isPublished) return false;
-    const start = new Date(e.startTime);
-    return start > now;
-  });
-
-  // Use client-computed values from fetched exams/violations so stats always match the data on screen
+  // Stats from same Redux exams as the table (matches Exams page)
+  const activeExams = exams.filter((e) => e.status === "in-progress");
+  const upcomingExams = exams.filter((e) => e.status === "upcoming");
   const unreviewedViolations = violations.filter((v) => !v.reviewed).length;
   const stats = [
     { label: "Active Exams", value: activeExams.length, icon: FileText, color: "text-primary" },
@@ -72,16 +67,6 @@ const InstructorDashboard = () => {
     { label: "Integrity Alerts", value: unreviewedViolations, icon: AlertTriangle, color: "text-accent" },
     { label: "Total Exams", value: exams.length, icon: TrendingUp, color: "text-success" },
   ];
-
-  const getExamStatus = (exam: api.ApiExam): string => {
-    if (!exam.isPublished) return "draft";
-    const start = new Date(exam.startTime);
-    const end = new Date(exam.endTime);
-    const now = new Date();
-    if (now < start) return "upcoming";
-    if (now >= start && now <= end) return "in-progress";
-    return "completed";
-  };
 
   const statusColor = (status: string) => {
     switch (status) {
@@ -168,8 +153,8 @@ const InstructorDashboard = () => {
                         </td>
                       </tr>
                     ) : (
-                      exams.map((exam, i) => {
-                        const status = getExamStatus(exam);
+                      exams.map((exam: Exam, i: number) => {
+                        const status = exam.status;
                         return (
                           <motion.tr
                             key={exam.id}
@@ -180,7 +165,7 @@ const InstructorDashboard = () => {
                           >
                             <td className="py-3 px-2 font-medium text-foreground">{exam.title}</td>
                             <td className="py-3 px-2 text-muted-foreground hidden md:table-cell font-mono text-xs">
-                              {(exam.settings as Record<string, unknown>)?.courseCode as string || "N/A"}
+                              {exam.courseCode || "N/A"}
                             </td>
                             <td className="py-3 px-2">
                               <Badge variant={status === "completed" ? "secondary" : "default"} className={statusColor(status)}>
@@ -188,7 +173,7 @@ const InstructorDashboard = () => {
                               </Badge>
                             </td>
                             <td className="py-3 px-2 text-muted-foreground hidden md:table-cell">
-                              {new Date(exam.startTime).toLocaleDateString()}
+                              {exam.startTime ? new Date(exam.startTime).toLocaleDateString() : exam.date ? new Date(exam.date).toLocaleDateString() : "—"}
                             </td>
                             <td className="py-3 px-2 text-right">
                               <div className="flex items-center justify-end gap-1">

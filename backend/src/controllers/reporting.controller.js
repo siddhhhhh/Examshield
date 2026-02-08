@@ -267,7 +267,10 @@ export const generateExamSummaryEndpoint = asyncHandler(async (req, res) => {
 /** GET /api/v1/exams/:examId/attempts - Get all attempts for an exam (for monitoring) */
 export const getExamAttempts = asyncHandler(async (req, res) => {
   const { examId } = req.params;
-  const exam = await prisma.exam.findUnique({ where: { id: examId } });
+  const exam = await prisma.exam.findUnique({
+    where: { id: examId },
+    include: { _count: { select: { questions: true } } },
+  });
   if (!exam) throw new ApiError(404, 'Exam not found');
   if (!canAccessExam(exam, req.user.id, req.user.role)) throw new ApiError(403, 'Forbidden');
 
@@ -286,6 +289,22 @@ export const getExamAttempts = asyncHandler(async (req, res) => {
     orderBy: { serverStartTime: 'desc' },
   });
 
+  const attemptIds = attempts.map((a) => a.id);
+  const distinctQuestionsByAttempt = new Map();
+  if (attemptIds.length > 0) {
+    const answerRows = await prisma.studentAnswer.findMany({
+      where: { attemptId: { in: attemptIds } },
+      select: { attemptId: true, questionId: true },
+    });
+    for (const row of answerRows) {
+      if (!distinctQuestionsByAttempt.has(row.attemptId)) {
+        distinctQuestionsByAttempt.set(row.attemptId, new Set());
+      }
+      distinctQuestionsByAttempt.get(row.attemptId).add(row.questionId);
+    }
+  }
+
+  const totalExamQuestions = exam._count?.questions ?? 0;
   const list = attempts.map((a) => ({
     attemptId: a.id,
     studentId: a.studentId,
@@ -298,11 +317,11 @@ export const getExamAttempts = asyncHandler(async (req, res) => {
     score: toNum(a.score),
     maxScore: toNum(a.maxScore),
     percentage: toNum(a.percentage),
-    questionsAnswered: a._count.answers,
+    questionsAnswered: distinctQuestionsByAttempt.get(a.id)?.size ?? 0,
     violationCount: a._count.violations,
     connectionIssues: a._count.connections,
     tamperDetected: a.tamperDetected,
   }));
 
-  res.status(200).json(new ApiResponse(200, list, 'Success'));
+  res.status(200).json(new ApiResponse(200, { attempts: list, totalExamQuestions }, 'Success'));
 });

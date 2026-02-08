@@ -36,6 +36,7 @@ const LiveMonitor = () => {
   const [exams, setExams] = useState<api.ApiExam[]>([]);
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [attempts, setAttempts] = useState<api.ExamAttemptForMonitoring[]>([]);
+  const [totalExamQuestions, setTotalExamQuestions] = useState(0);
   const [violations, setViolations] = useState<api.IntegrityViolation[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -45,11 +46,12 @@ const LiveMonitor = () => {
     if (!accessToken) return;
     try {
       const list = await api.listExams(accessToken);
-      setExams(Array.isArray(list) ? list : []);
-      if (list.length > 0 && !selectedExamId) {
-        const active = list.find((e) => {
+      const examsList = Array.isArray(list) ? list : [];
+      setExams(examsList);
+      if (examsList.length > 0 && !selectedExamId) {
+        const now = new Date();
+        const active = examsList.find((e) => {
           if (!e.isPublished) return false;
-          const now = new Date();
           const start = new Date(e.startTime);
           const end = new Date(e.endTime);
           return start <= now && end >= now;
@@ -58,6 +60,8 @@ const LiveMonitor = () => {
       }
     } catch {
       toast({ title: "Failed to load exams", variant: "destructive" });
+    } finally {
+      if (!selectedExamId) setLoading(false);
     }
   }, [accessToken, selectedExamId]);
 
@@ -65,11 +69,12 @@ const LiveMonitor = () => {
     if (!accessToken || !selectedExamId) return;
     setRefreshing(true);
     try {
-      const [attemptsData, violationsData] = await Promise.all([
+      const [attemptsResponse, violationsData] = await Promise.all([
         api.getExamAttempts(accessToken, selectedExamId),
         api.listViolationsForExam(accessToken, selectedExamId).catch(() => []),
       ]);
-      setAttempts(attemptsData);
+      setAttempts(attemptsResponse.attempts);
+      setTotalExamQuestions(attemptsResponse.totalExamQuestions ?? 0);
       setViolations(violationsData);
     } catch (e) {
       toast({ title: "Failed to load monitoring data", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
@@ -93,6 +98,7 @@ const LiveMonitor = () => {
 
   const activeExam = exams.find((e) => e.id === selectedExamId);
 
+  const totalQuestions = totalExamQuestions > 0 ? totalExamQuestions : 10;
   const studentMonitors: StudentMonitor[] = attempts.map((attempt) => {
     const student = attempt.student;
     const name = `${student.firstName} ${student.lastName}`;
@@ -102,6 +108,8 @@ const LiveMonitor = () => {
       attempt.status === "in_progress" ? "active" :
       ["submitted", "auto_submitted", "graded"].includes(attempt.status) ? "submitted" :
       "offline";
+    const questionsAnswered = attempt.questionsAnswered ?? 0;
+    const progress = totalQuestions > 0 ? Math.round((questionsAnswered / totalQuestions) * 100) : 0;
 
     return {
       id: attempt.studentId,
@@ -109,9 +117,9 @@ const LiveMonitor = () => {
       email: student.email,
       avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`,
       status,
-      progress: attempt.questionsAnswered > 0 ? Math.round((attempt.questionsAnswered / (attempt.questionsAnswered + 10)) * 100) : 0,
-      questionsAnswered: attempt.questionsAnswered,
-      totalQuestions: attempt.questionsAnswered + 10, // Would need exam question count
+      progress,
+      questionsAnswered,
+      totalQuestions,
       lastActivity: attempt.lastCheckpointTime
         ? new Date(attempt.lastCheckpointTime).toLocaleTimeString()
         : attempt.serverStartTime
@@ -119,7 +127,7 @@ const LiveMonitor = () => {
         : "Never",
       flagged: violationCount > 0 || attempt.tamperDetected,
       attemptId: attempt.attemptId,
-      violations: studentViolations, // Store violations for detail view
+      violations: studentViolations,
     };
   });
 

@@ -11,42 +11,16 @@ import {
   Users, FileText, Play, TrendingUp, Loader2, Eye, EyeOff,
 } from "lucide-react";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
-import { setExams, archiveExam, deleteExam, duplicateExam, updateExam } from "@/store/slices/dataSlice";
+import { setExams, setExamAttempts, archiveExam, deleteExam, duplicateExam, updateExam } from "@/store/slices/dataSlice";
 import { ExamEditDialog } from "@/components/instructor/ExamEditDialog";
 import { DeleteConfirmDialog } from "@/components/shared/DeleteConfirmDialog";
 import { type Exam } from "@/data/mockData";
+import type { ExamAttempt } from "@/data/mockData";
 import { useNavigate } from "react-router-dom";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
-import type { ApiExam } from "@/lib/api";
 import * as examsApi from "@/lib/api";
-
-function apiExamToExam(api: ApiExam): Exam {
-  const now = Date.now();
-  const start = new Date(api.startTime).getTime();
-  const end = new Date(api.endTime).getTime();
-  const settings = (api.settings || {}) as Record<string, unknown>;
-  let status: Exam["status"] = "upcoming";
-  if (settings.archived === true) status = "archived";
-  else if (now > end) status = "completed";
-  else if (now >= start && now <= end) status = "in-progress";
-  else status = "upcoming";
-  return {
-    id: api.id,
-    title: api.title,
-    description: api.description ?? "",
-    duration: api.durationMinutes,
-    totalQuestions: 0,
-    status,
-    date: api.startTime,
-    instructorId: api.createdById,
-    courseCode: (settings.courseCode as string) ?? "",
-    startTime: api.startTime,
-    endTime: api.endTime,
-    isPublished: api.isPublished,
-    settings,
-  };
-}
+import { apiExamToExam } from "@/lib/examUtils";
 
 const InstructorExams = () => {
   const navigate = useNavigate();
@@ -73,6 +47,28 @@ const InstructorExams = () => {
       const list = await examsApi.listExams(accessToken);
       const examsList = Array.isArray(list) ? list : [];
       dispatch(setExams(examsList.map(apiExamToExam)));
+      // Fetch attempts for each exam so Total Students / Avg. Score and per-exam stats are real
+      const attemptResponses = await Promise.all(
+        examsList.map((exam) =>
+          examsApi.getExamAttempts(accessToken, exam.id).catch((): examsApi.GetExamAttemptsResponse => ({ attempts: [], totalExamQuestions: 0 }))
+        )
+      );
+      const allAttempts: ExamAttempt[] = [];
+      examsList.forEach((exam, idx) => {
+        const attempts = attemptResponses[idx]?.attempts ?? [];
+        attempts.forEach((a) => {
+          const maxScore = a.maxScore ?? 0;
+          allAttempts.push({
+            id: a.attemptId,
+            examId: exam.id,
+            studentId: a.studentId,
+            score: a.score ?? 0,
+            totalScore: maxScore > 0 ? maxScore : 1,
+            submittedAt: a.serverSubmitTime ?? new Date().toISOString(),
+          });
+        });
+      });
+      dispatch(setExamAttempts(allAttempts));
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to load exams";
       setLoadError(msg);
@@ -203,7 +199,11 @@ const InstructorExams = () => {
   const getAvgScore = (examId: string) => {
     const attempts = examAttempts.filter((a) => a.examId === examId);
     if (attempts.length === 0) return 0;
-    return Math.round(attempts.reduce((sum, a) => sum + (a.score / a.totalScore) * 100, 0) / attempts.length);
+    const pctSum = attempts.reduce(
+      (sum, a) => sum + (a.totalScore > 0 ? (a.score / a.totalScore) * 100 : 0),
+      0
+    );
+    return Math.round(pctSum / attempts.length);
   };
 
   if (loading) {
@@ -243,7 +243,7 @@ const InstructorExams = () => {
           {[
             { label: "Total Exams", value: exams.length, icon: FileText, color: "text-primary" },
             { label: "Active Now", value: exams.filter((e) => e.status === "in-progress").length, icon: Play, color: "text-accent" },
-            { label: "Avg. Score", value: examAttempts.length > 0 ? Math.round(examAttempts.reduce((s, a) => s + (a.score / a.totalScore) * 100, 0) / examAttempts.length) : 0, icon: TrendingUp, color: "text-success", suffix: "%" },
+            { label: "Avg. Score", value: examAttempts.length > 0 ? Math.round(examAttempts.reduce((s, a) => s + (a.totalScore > 0 ? (a.score / a.totalScore) * 100 : 0), 0) / examAttempts.length) : 0, icon: TrendingUp, color: "text-success", suffix: "%" },
             { label: "Total Students", value: new Set(examAttempts.map((a) => a.studentId)).size, icon: Users, color: "text-secondary" },
           ].map((stat, i) => (
             <Card key={i} className="card-premium border-0">

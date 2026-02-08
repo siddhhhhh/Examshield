@@ -782,8 +782,13 @@ export interface ExamAttemptForMonitoring {
   tamperDetected: boolean;
 }
 
-export async function getExamAttempts(accessToken: string, examId: string): Promise<ExamAttemptForMonitoring[]> {
-  return apiGet<ExamAttemptForMonitoring[]>(`/exams/${examId}/attempts`, accessToken);
+export interface GetExamAttemptsResponse {
+  attempts: ExamAttemptForMonitoring[];
+  totalExamQuestions: number;
+}
+
+export async function getExamAttempts(accessToken: string, examId: string): Promise<GetExamAttemptsResponse> {
+  return apiGet<GetExamAttemptsResponse>(`/exams/${examId}/attempts`, accessToken);
 }
 
 // --- Grading API ---
