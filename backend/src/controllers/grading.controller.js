@@ -102,7 +102,18 @@ export const getAttemptResult = asyncHandler(async (req, res) => {
   if (!['graded', 'submitted', 'auto_submitted'].includes(attempt.status)) {
     throw new ApiError(400, 'Result not available yet');
   }
-  const answers = attempt.answers.map((a) => ({
+  
+  // Deduplicate answers: keep only the latest version per question
+  const answersByQuestionId = new Map();
+  for (const a of attempt.answers) {
+    const existing = answersByQuestionId.get(a.questionId);
+    // Keep the answer with the highest version for each question
+    if (!existing || (a.version !== undefined && existing.version !== undefined && a.version > existing.version)) {
+      answersByQuestionId.set(a.questionId, a);
+    }
+  }
+  
+  const answers = Array.from(answersByQuestionId.values()).map((a) => ({
     id: a.id,
     questionId: a.questionId,
     questionText: a.question?.questionText,

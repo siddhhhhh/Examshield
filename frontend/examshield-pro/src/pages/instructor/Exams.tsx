@@ -65,6 +65,7 @@ const InstructorExams = () => {
             score: a.score ?? 0,
             totalScore: maxScore > 0 ? maxScore : 1,
             submittedAt: a.serverSubmitTime ?? new Date().toISOString(),
+            answers: {},
           });
         });
       });
@@ -192,6 +193,26 @@ const InstructorExams = () => {
     }
     dispatch(archiveExam(id));
     toast({ title: "Exam archived" });
+  };
+
+  const handleTogglePublish = async (id: string) => {
+    const exam = exams.find((e) => e.id === id);
+    if (!exam) return;
+    const newPublishedState = !exam.isPublished;
+    if (exam.startTime != null && accessToken) {
+      try {
+        const updated = await examsApi.updateExam(accessToken, id, {
+          settings: { ...exam.settings, isPublished: newPublishedState },
+        });
+        dispatch(updateExam(apiExamToExam(updated)));
+        toast({ title: newPublishedState ? "Exam published" : "Exam unpublished" });
+      } catch (e) {
+        toast({ title: "Publish toggle failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+      }
+      return;
+    }
+    dispatch(updateExam({ ...exam, isPublished: newPublishedState }));
+    toast({ title: newPublishedState ? "Exam published" : "Exam unpublished" });
   };
 
   // Compute student counts from attempts

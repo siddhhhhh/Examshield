@@ -438,12 +438,25 @@ export const getQuestionsForAttempt = asyncHandler(async (req, res) => {
       where: { questionBankId },
       orderBy: { id: "asc" },
     });
+    if (pool.length === 0) {
+      throw new ApiError(400, "Question bank is empty. Please add questions before taking the exam.");
+    }
     const seedBase = attempt.id + attempt.examId;
     const dlToKey = (dl) => (dl == null || dl === 2 ? "medium" : dl <= 1 ? "easy" : "hard");
     const byLevel = { easy: [], medium: [], hard: [] };
     for (const q of pool) {
+      if (!q || !q.id) continue; // Skip malformed questions
       const key = dlToKey(q.difficultyLevel);
       byLevel[key].push(q);
+    }
+    // Validate that we have enough questions for each difficulty level
+    const totalRequested = wantEasy + wantMedium + wantHard;
+    const totalAvailable = byLevel.easy.length + byLevel.medium.length + byLevel.hard.length;
+    if (totalAvailable < totalRequested) {
+      throw new ApiError(
+        400,
+        `Not enough questions in question bank. Requested: ${totalRequested} total (easy: ${wantEasy}, medium: ${wantMedium}, hard: ${wantHard}), but only ${totalAvailable} available.`
+      );
     }
     const selected = [
       ...seededShuffle(byLevel.easy, seedBase + "easy").slice(0, wantEasy),
@@ -470,6 +483,9 @@ export const getQuestionsForAttempt = asyncHandler(async (req, res) => {
       include: { question: true },
       orderBy: { orderIndex: "asc" },
     });
+    if (examQuestions.length === 0) {
+      throw new ApiError(400, "No questions attached to this exam. Please add questions before allowing students to take the exam.");
+    }
     ordered = randomizeQuestions
       ? deterministicQuestionOrder(attempt.id, attempt.examId, examQuestions, randomizeOptions)
       : examQuestions.map((eq) => ({

@@ -446,9 +446,8 @@ const AuditLogs = () => {
                           <div className="flex flex-col items-center">
                             <button
                               onClick={() => setSelectedEvent(event)}
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all ${
-                                isSelected ? `${config.bgColor} ring-2 ring-offset-2 ring-offset-card ring-primary shadow-sm` : `${config.bgColor} hover:shadow-sm`
-                              }`}
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all ${isSelected ? `${config.bgColor} ring-2 ring-offset-2 ring-offset-card ring-primary shadow-sm` : `${config.bgColor} hover:shadow-sm`
+                                }`}
                             >
                               <EventIcon className={`h-3.5 w-3.5 ${config.color}`} />
                             </button>

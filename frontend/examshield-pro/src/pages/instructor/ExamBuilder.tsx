@@ -563,16 +563,10 @@ const ExamBuilder = () => {
                   </div>
                   <div className="p-4 rounded-xl bg-muted/50">
                     <div className="flex items-center justify-between mb-3">
-                      <div>
-                        <p className="font-medium text-foreground">Grace Period</p>
-                        <p className="text-sm text-muted-foreground">Extra time after timer ends for submission</p>
-                      </div>
+                      
                       <span className="text-sm font-medium text-foreground">{formData.gracePeriod} min</span>
                     </div>
-                    <input type="range" min={0} max={15} value={formData.gracePeriod} onChange={(e) => setFormData({ ...formData, gracePeriod: Number(e.target.value) })} className="w-full accent-primary" />
-                    <div className="flex justify-between text-xs text-muted-foreground mt-1">
-                      <span>0 min</span><span>15 min</span>
-                    </div>
+                    
                   </div>
                   <div className="p-4 rounded-xl border border-accent/30 bg-accent/5">
                     <div className="flex items-start gap-3">

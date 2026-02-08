@@ -224,7 +224,6 @@ export const SelfieCapture: React.FC<SelfieCaptureProps> = ({
                 onClick={onSkip}
                 className="min-w-[180px]"
               >
-                Skip (Not Recommended)
               </Button>
             )}
           </>

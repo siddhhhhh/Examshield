@@ -72,7 +72,10 @@ export function seededShuffle<T>(items: T[], seed: string): T[] {
  * Auto-grade objective questions client-side.
  * Returns { autoScore, totalPoints, hasManualQuestions }.
  */
-export function autoGradeAttempt(questions: Question[], answers: Record<string, string | number | undefined>) {
+export function autoGradeAttempt(
+  questions: Question[],
+  answers: Record<string, string | number | undefined>
+): { autoScore: number; totalPoints: number; hasManualQuestions: boolean } {
   let autoScore = 0;
   let totalPoints = 0;
   let hasManualQuestions = false;

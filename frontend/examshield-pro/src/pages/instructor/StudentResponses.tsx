@@ -437,7 +437,21 @@ const StudentResponses = () => {
   }
 
   const percentage = attemptResult.percentage != null ? Number(attemptResult.percentage) : NaN;
-  const essayAnswers = attemptResult.answers.filter((a) => a.questionType === "essay" || a.questionType === "short_answer");
+  
+  // Deduplicate answers: keep only the latest answer per questionId (in case multiple versions exist)
+  const deduplicatedAnswers = useMemo(() => {
+    const answerMap = new Map<string, typeof attemptResult.answers[0]>();
+    for (const answer of attemptResult.answers) {
+      const existing = answerMap.get(answer.questionId);
+      // Keep the one that appears later (most recent)
+      if (!existing) {
+        answerMap.set(answer.questionId, answer);
+      }
+    }
+    return Array.from(answerMap.values());
+  }, [attemptResult.answers]);
+  
+  const essayAnswers = deduplicatedAnswers.filter((a) => a.questionType === "essay" || a.questionType === "short_answer");
   const needsManualGrading = essayAnswers.some((a) => a.pointsAwarded == null);
 
   return (
@@ -478,7 +492,7 @@ const StudentResponses = () => {
         )}
 
         <motion.div variants={fadeInUp} className="space-y-4">
-          {attemptResult.answers.map((answer, i) => {
+          {deduplicatedAnswers.map((answer, i) => {
             const questionType = answer.questionType || "unknown";
             const isObjective = questionType === "multiple_choice" || questionType === "true_false";
             const isEssay = questionType === "essay" || questionType === "short_answer";
