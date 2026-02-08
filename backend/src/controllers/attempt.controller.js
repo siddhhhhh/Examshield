@@ -205,6 +205,13 @@ export const submitAttempt = asyncHandler(async (req, res) => {
 
   await invalidateAttemptCaches(attemptId, attempt.examId, attempt.studentId);
 
+  // Auto-grade the attempt immediately after submission (async, don't wait)
+  import('../services/grading.service.js').then(({ autoGradeAttemptService }) => {
+    return autoGradeAttemptService(attemptId);
+  }).catch((err) => {
+    logger.error('Auto-grading failed after submission', { attemptId, error: err.message });
+  });
+
   res.json(new ApiResponse(200, null, "Exam submitted successfully"));
 });
 
@@ -461,6 +468,13 @@ export const getRemainingTime = asyncHandler(async (req, res) => {
       ...meta,
     });
     await invalidateAttemptCaches(attempt.id, attempt.examId, attempt.studentId);
+    
+    // Auto-grade the auto-submitted attempt (async, don't wait)
+    import('../services/grading.service.js').then(({ autoGradeAttemptService }) => {
+      return autoGradeAttemptService(attempt.id);
+    }).catch((err) => {
+      logger.error('Auto-grading failed after auto-submission', { attemptId: attempt.id, error: err.message });
+    });
   }
 
   const expiresAt = new Date(endMs);
@@ -602,6 +616,83 @@ export const listViolationsForAttempt = asyncHandler(async (req, res) => {
     orderBy: { createdAt: "desc" },
   });
   res.json(new ApiResponse(200, violations, "Violations"));
+});
+
+/**
+ * POST AUDIT LOG (from frontend - proctoring events)
+ * Creates immutable audit log entry and optionally creates integrity violations
+ */
+export const postAuditLog = asyncHandler(async (req, res) => {
+  const { attemptId } = req.params;
+  const { eventType, eventData, clientTimestamp } = req.body;
+  const attempt = await prisma.examAttempt.findUnique({
+    where: { id: attemptId },
+  });
+  if (!attempt) {
+    throw new ApiError(404, "Attempt not found");
+  }
+  if (attempt.studentId !== req.user.id) {
+    throw new ApiError(403, "Forbidden");
+  }
+  if (attempt.status !== "in_progress") {
+    throw new ApiError(400, "Attempt is not in progress");
+  }
+
+  const serverTime = new Date();
+  const meta = getClientMeta(req);
+  
+  // Create audit log with immutable hash chain
+  const auditLog = await appendAuditLog({
+    attemptId,
+    eventType,
+    eventData: typeof eventData === "object" ? eventData : { message: eventData },
+    serverTimestamp: serverTime,
+    clientTimestamp: clientTimestamp ? new Date(clientTimestamp) : null,
+    ...meta,
+  });
+
+  // Create integrity violations for certain event types
+  const violationEventTypes = [
+    "tab_switch",
+    "tab-switch",
+    "copy_detected",
+    "copy-attempt",
+    "paste_detected",
+    "paste-attempt",
+    "fullscreen_exit_attempt",
+    "fullscreen-exit-attempt",
+    "fullscreen_warning_shown",
+    "fullscreen-warning-shown",
+    "exam_terminated",
+    "exam-terminated-fullscreen",
+  ];
+
+  if (violationEventTypes.includes(eventType)) {
+    let severity = "low";
+    const normalizedType = eventType.replace(/-/g, "_");
+    if (normalizedType === "exam_terminated" || normalizedType === "exam_terminated_fullscreen") {
+      severity = "critical";
+    } else if (normalizedType === "fullscreen_exit_attempt" || normalizedType === "tab_switch") {
+      severity = "high";
+    } else if (normalizedType === "copy_detected" || normalizedType === "copy_attempt" || normalizedType === "paste_detected" || normalizedType === "paste_attempt") {
+      severity = "medium";
+    }
+
+    await createViolation({
+      attemptId,
+      violationType: eventType,
+      severity,
+      details: {
+        eventType,
+        eventData: typeof eventData === "object" ? eventData : { message: eventData },
+        clientTimestamp: clientTimestamp ? new Date(clientTimestamp).toISOString() : null,
+        serverTimestamp: serverTime.toISOString(),
+        auditLogId: auditLog.id,
+      },
+    });
+  }
+
+  res.status(201).json(new ApiResponse(201, auditLog, "Audit log created"));
 });
 
 /**

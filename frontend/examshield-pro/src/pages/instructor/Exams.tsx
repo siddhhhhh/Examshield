@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Plus, Search, Edit, Archive, Copy, Trash2,
-  Users, FileText, Play, TrendingUp, Loader2,
+  Users, FileText, Play, TrendingUp, Loader2, Eye, EyeOff,
 } from "lucide-react";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
 import { setExams, archiveExam, deleteExam, duplicateExam, updateExam } from "@/store/slices/dataSlice";
@@ -315,7 +315,18 @@ const InstructorExams = () => {
                             <code className="text-xs font-mono text-muted-foreground bg-muted px-2 py-1 rounded">{exam.courseCode}</code>
                           </td>
                           <td className="py-4 px-5">
-                            <Badge variant="outline" className={status.class}>{status.label}</Badge>
+                            <div className="flex items-center gap-2">
+                              <Badge variant="outline" className={status.class}>{status.label}</Badge>
+                              {exam.isPublished ? (
+                                <Badge variant="outline" className="bg-success/10 text-success border-success/30 text-xs">
+                                  Published
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="bg-muted text-muted-foreground text-xs">
+                                  Draft
+                                </Badge>
+                              )}
+                            </div>
                           </td>
                           <td className="py-4 px-5 hidden lg:table-cell">
                             <div className="flex items-center gap-1.5 text-muted-foreground">
@@ -334,6 +345,19 @@ const InstructorExams = () => {
                           </td>
                           <td className="py-4 px-5 text-right">
                             <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8"
+                                title={exam.isPublished ? "Unpublish" : "Publish"}
+                                onClick={() => handleTogglePublish(exam.id)}
+                              >
+                                {exam.isPublished ? (
+                                  <Eye className="h-4 w-4 text-success" />
+                                ) : (
+                                  <EyeOff className="h-4 w-4 text-muted-foreground" />
+                                )}
+                              </Button>
                               <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit" onClick={() => { setEditExam(exam); setEditOpen(true); }}>
                                 <Edit className="h-4 w-4" />
                               </Button>

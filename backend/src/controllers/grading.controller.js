@@ -3,67 +3,25 @@ import { ApiResponse } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { logger } from '../utils/logger.js';
-import { generateExamSummary } from '../services/examSummary.service.js';
-
-function toNum(v) {
-  if (v == null) return 0;
-  if (typeof v === 'number' && !Number.isNaN(v)) return v;
-  if (typeof v === 'object' && v && typeof v.toNumber === 'function') return v.toNumber();
-  const n = Number(v);
-  return Number.isNaN(n) ? 0 : n;
-}
+import { autoGradeAttemptService } from '../services/grading.service.js';
 
 /** Auto-grade objective questions for an attempt (call after submit or from job) */
 export const autoGradeAttempt = asyncHandler(async (req, res) => {
   const { attemptId } = req.params;
-  const attempt = await prisma.examAttempt.findUnique({
-    where: { id: attemptId },
-    include: { answers: { include: { question: true } } },
-  });
-  if (!attempt) throw new ApiError(404, 'Attempt not found');
-  if (!['submitted', 'auto_submitted'].includes(attempt.status)) {
-    throw new ApiError(400, 'Attempt is not in a gradable state');
-  }
-  let totalAwarded = 0;
-  let maxScore = 0;
-  for (const ans of attempt.answers) {
-    const q = ans.question;
-    const pointsForQuestion = toNum(q.points);
-    maxScore += pointsForQuestion;
-    let isCorrect = null;
-    let pointsAwarded = 0;
-    if (q.correctAnswer != null && (q.questionType === 'multiple_choice' || q.questionType === 'true_false')) {
-      const correct = q.correctAnswer;
-      const given = ans.answerData != null ? (typeof ans.answerData === 'object' ? ans.answerData.value : ans.answerData) : ans.answerText;
-      const match = JSON.stringify(correct) === JSON.stringify(given) || String(correct) === String(given);
-      isCorrect = match;
-      pointsAwarded = match ? pointsForQuestion : 0;
-      await prisma.studentAnswer.update({
-        where: { id: ans.id },
-        data: { isCorrect, pointsAwarded },
-      });
-    }
-    totalAwarded += toNum(ans.pointsAwarded) || pointsAwarded;
-  }
-  const percentage = maxScore > 0 ? (totalAwarded / maxScore) * 100 : 0;
-  await prisma.examAttempt.update({
-    where: { id: attemptId },
-    data: {
-      status: 'graded',
-      score: totalAwarded,
-      maxScore,
-      percentage,
-    },
-  });
   const requestId = req.id || req.headers['x-request-id'];
-  logger.info('Attempt auto-graded', { requestId, attemptId, totalAwarded, maxScore });
   
-  // Auto-generate exam summary after grading (async, don't wait)
-  generateExamSummary(attempt.examId, attemptId).catch((err) => {
-    logger.error('Failed to generate exam summary', { requestId, examId: attempt.examId, attemptId, error: err.message });
-  });
-  
-  res.status(200).json(new ApiResponse(200, { attemptId, score: totalAwarded, maxScore, percentage }, 'Graded'));
+  try {
+    const result = await autoGradeAttemptService(attemptId);
+    res.status(200).json(new ApiResponse(200, result, 'Graded'));
+  } catch (error) {
+    if (error.message === 'Attempt not found') {
+      throw new ApiError(404, 'Attempt not found');
+    }
+    if (error.message === 'Attempt is not in a gradable state') {
+      throw new ApiError(400, 'Attempt is not in a gradable state');
+    }
+    throw error;
+  }
 });
 
 /** PATCH /api/v1/answers/:id - Manual grading (pointsAwarded, feedback, isCorrect) */

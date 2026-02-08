@@ -5,8 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
-  BookOpen, Clock, Award, TrendingUp, Play,
-  CheckCircle, AlertCircle, Flame, Calendar,
+  BookOpen, Clock, Award, TrendingUp,
+  CheckCircle, Flame, Calendar,
 } from "lucide-react";
 import { AnimatedCounter } from "@/components/shared/AnimatedCounter";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
@@ -19,12 +19,10 @@ import * as api from "@/lib/api";
 
 /** Map GET /exams list item (role-aware: student gets available+upcoming+ended) to Exam */
 function listItemToExam(e: api.ListExamItem): Exam {
-  const status =
-    e.inProgressAttemptId
-      ? "in-progress"
-      : e.listType === "ended"
-        ? "archived"
-        : "upcoming";
+  // Check if student has completed this exam
+  const isCompleted = (e.completedAttempts ?? 0) > 0;
+  // Never show in-progress status - max 1 attempt per exam
+  const status = isCompleted ? "completed" : e.listType === "ended" ? "archived" : "upcoming";
   return {
     id: e.id,
     title: e.title,
@@ -98,31 +96,43 @@ const StudentDashboard = () => {
     if (user?.role === "student") void fetchStudentData();
   }, [user?.role, fetchStudentData]);
 
-  const upcomingExams = exams.filter(
-    (e) => e.status === "upcoming" || e.status === "in-progress"
-  );
+  // Refresh data when navigating back from exam completion
+  useEffect(() => {
+    const handleFocus = () => {
+      if (user?.role === "student") void fetchStudentData();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [user?.role, fetchStudentData]);
+
+  const upcomingExams = exams.filter((e) => e.status === "upcoming");
   const pastAttempts = examAttempts.filter((a) => a.studentId === user?.id);
+  const completedExamIds = pastAttempts.map((a) => a.examId);
+  const completedExams = exams.filter((e) => completedExamIds.includes(e.id));
+  
   const quote = useMemo(
     () => motivationalQuotes[Math.floor(Math.random() * motivationalQuotes.length)],
     []
   );
 
-  const avgScore = pastAttempts.length > 0
-    ? Math.round(pastAttempts.reduce((sum, a) => sum + (a.score / a.totalScore) * 100, 0) / pastAttempts.length)
-    : 0;
+  // Calculate average score only if we have valid attempts with scores
+  const validAttempts = pastAttempts.filter((a) => a.totalScore > 0);
+  const avgScore = validAttempts.length > 0
+    ? Math.round(validAttempts.reduce((sum, a) => sum + (a.score / a.totalScore) * 100, 0) / validAttempts.length)
+    : null;
 
   const stats = [
     { label: "Exams Taken", value: pastAttempts.length, icon: BookOpen, color: "text-primary" },
-    { label: "Average Score", value: avgScore, icon: TrendingUp, color: "text-success", suffix: "%" },
+    { label: "Average Score", value: avgScore ?? 0, icon: TrendingUp, color: "text-success", suffix: avgScore !== null ? "%" : "", show: avgScore !== null },
     { label: "Completion Rate", value: 95, icon: CheckCircle, color: "text-primary", suffix: "%" },
     { label: "Day Streak", value: 12, icon: Flame, color: "text-accent" },
   ];
 
   const recentActivity = pastAttempts.slice(0, 4).map((attempt) => {
     const exam = exams.find((e) => e.id === attempt.examId);
-    const pct = Math.round((attempt.score / attempt.totalScore) * 100);
+    const pct = attempt.totalScore > 0 ? Math.round((attempt.score / attempt.totalScore) * 100) : null;
     return {
-      text: `Completed ${exam?.title || "Exam"} — ${pct}%`,
+      text: `Completed ${exam?.title || "Exam"}${pct !== null ? ` — ${pct}%` : ""}`,
       time: new Date(attempt.submittedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
       type: "success" as const,
     };
@@ -155,7 +165,7 @@ const StudentDashboard = () => {
 
         {/* Stats */}
         <motion.div variants={fadeInUp} className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {stats.map((stat, i) => (
+          {stats.filter((stat) => stat.show !== false).map((stat, i) => (
             <Card key={i} className="hover-lift card-premium border-0">
               <CardContent className="p-5">
                 <div className="flex items-center justify-between mb-2">
@@ -170,33 +180,6 @@ const StudentDashboard = () => {
             </Card>
           ))}
         </motion.div>
-
-        {/* Resume Exam Banner */}
-        {upcomingExams.some((e) => e.status === "in-progress") && (
-          <motion.div
-            variants={fadeInUp}
-            className="bg-accent/10 border border-accent/30 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <AlertCircle className="h-5 w-5 text-accent shrink-0" />
-              <div>
-                <p className="font-medium text-foreground">You have an exam in progress</p>
-                <p className="text-sm text-muted-foreground">
-                  {exams.find((e) => e.status === "in-progress")?.title} — Resume before time expires
-                </p>
-              </div>
-            </div>
-            <Button
-              className="gradient-primary text-primary-foreground border-0 animate-pulse-glow shrink-0"
-              onClick={() => {
-                const inProgress = exams.find((e) => e.status === "in-progress");
-                if (inProgress) navigateToExam(inProgress.id);
-              }}
-            >
-              <Play className="h-4 w-4 mr-2" /> Resume Exam
-            </Button>
-          </motion.div>
-        )}
 
         <div className="grid lg:grid-cols-3 gap-6">
           {/* Upcoming Exams */}
@@ -214,16 +197,11 @@ const StudentDashboard = () => {
                   <CardHeader className="pb-3">
                     <div className="flex items-center justify-between">
                       <Badge
-                        variant={exam.status === "in-progress" ? "default" : "secondary"}
-                        className={
-                          exam.status === "in-progress"
-                            ? "gradient-primary text-primary-foreground border-0"
-                            : "bg-muted text-muted-foreground"
-                        }
+                        variant="secondary"
+                        className="bg-muted text-muted-foreground"
                       >
-                        {exam.status === "in-progress" ? "In Progress" : "Upcoming"}
+                        Upcoming
                       </Badge>
-                      <span className="text-xs text-muted-foreground font-mono">{exam.courseCode}</span>
                     </div>
                     <CardTitle className="text-base mt-2">{exam.title}</CardTitle>
                   </CardHeader>
@@ -295,32 +273,38 @@ const StudentDashboard = () => {
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
             {pastAttempts.slice(0, 3).map((attempt, i) => {
               const exam = exams.find((e) => e.id === attempt.examId);
-              const percentage = Math.round((attempt.score / attempt.totalScore) * 100);
+              const percentage = attempt.totalScore > 0 ? Math.round((attempt.score / attempt.totalScore) * 100) : null;
               return (
                 <Card key={attempt.id} className="hover-lift card-premium border-0">
                   <CardContent className="p-5 flex items-center gap-4">
-                    <div className="relative w-14 h-14 shrink-0">
-                      <svg className="w-14 h-14 -rotate-90" viewBox="0 0 56 56">
-                        <circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" className="text-muted" strokeWidth="4" />
-                        <motion.circle
-                          cx="28" cy="28" r="24" fill="none" stroke="currentColor"
-                          className={percentage >= 70 ? "text-success" : percentage >= 50 ? "text-accent" : "text-destructive"}
-                          strokeWidth="4" strokeLinecap="round"
-                          initial={{ strokeDasharray: "0 150.8" }}
-                          animate={{ strokeDasharray: `${percentage * 1.508} 150.8` }}
-                          transition={{ duration: 1, delay: i * 0.15 }}
-                        />
-                      </svg>
-                      <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-foreground">
-                        {percentage}%
-                      </span>
-                    </div>
+                    {percentage !== null ? (
+                      <div className="relative w-14 h-14 shrink-0">
+                        <svg className="w-14 h-14 -rotate-90" viewBox="0 0 56 56">
+                          <circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" className="text-muted" strokeWidth="4" />
+                          <motion.circle
+                            cx="28" cy="28" r="24" fill="none" stroke="currentColor"
+                            className={percentage >= 70 ? "text-success" : percentage >= 50 ? "text-accent" : "text-destructive"}
+                            strokeWidth="4" strokeLinecap="round"
+                            initial={{ strokeDasharray: "0 150.8" }}
+                            animate={{ strokeDasharray: `${percentage * 1.508} 150.8` }}
+                            transition={{ duration: 1, delay: i * 0.15 }}
+                          />
+                        </svg>
+                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-foreground">
+                          {percentage}%
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
+                        <Award className="h-8 w-8 text-muted-foreground" />
+                      </div>
+                    )}
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-foreground truncate">{exam?.title || "Exam"}</p>
                       <p className="text-sm text-muted-foreground">{attempt.score}/{attempt.totalScore} points</p>
                       <p className="text-xs text-muted-foreground">{new Date(attempt.submittedAt).toLocaleDateString()}</p>
                     </div>
-                    <Award className={`h-5 w-5 shrink-0 ${percentage >= 90 ? "text-accent" : "text-muted-foreground/20"}`} />
+                    <Award className={`h-5 w-5 shrink-0 ${percentage !== null && percentage >= 90 ? "text-accent" : "text-muted-foreground/20"}`} />
                   </CardContent>
                 </Card>
               );

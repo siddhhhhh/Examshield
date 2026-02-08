@@ -54,7 +54,6 @@ function apiQuestionToQuestion(q: ApiQuestion, questionBankId: string): Question
 
 const QuestionBank = () => {
   const dispatch = useAppDispatch();
-  const { questions: mockQuestions } = useAppSelector((s) => s.data);
   const accessToken = useAppSelector((s) => s.auth.accessToken);
 
   const [questionBanks, setQuestionBanks] = useState<ApiQuestionBank[]>([]);
@@ -118,9 +117,9 @@ const QuestionBank = () => {
     void fetchQuestions();
   }, [fetchQuestions]);
 
-  const questions: Question[] = accessToken && selectedBankId
+  const questions: Question[] = selectedBankId
     ? apiQuestions.map((q) => apiQuestionToQuestion(q, selectedBankId))
-    : mockQuestions;
+    : [];
 
   const filteredQuestions = questions.filter((q) => {
     const matchesSearch = q.text.toLowerCase().includes(searchQuery.toLowerCase());

@@ -9,6 +9,10 @@ const QUESTION_TYPES = ['multiple_choice', 'true_false', 'short_answer', 'essay'
 function getClient() {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) {
+    console.error('GEMINI_API_KEY check:', {
+      GEMINI_API_KEY: process.env.GEMINI_API_KEY ? 'SET (length: ' + process.env.GEMINI_API_KEY.length + ')' : 'NOT SET',
+      GOOGLE_API_KEY: process.env.GOOGLE_API_KEY ? 'SET' : 'NOT SET',
+    });
     const err = new Error('Gemini API key not configured. Set GEMINI_API_KEY or GOOGLE_API_KEY in .env');
     err.code = 'GEMINI_NOT_CONFIGURED';
     throw err;

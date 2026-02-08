@@ -621,6 +621,23 @@ export async function getExamAnalytics(accessToken: string, examId: string): Pro
   return apiGet<ExamAnalytics>(`/exams/${examId}/analytics`, accessToken);
 }
 
+export interface ExamScore {
+  attemptId: string;
+  studentId: string;
+  student: { id: string; firstName: string; lastName: string; email: string };
+  attemptNumber: number;
+  status: string;
+  score: number | null;
+  maxScore: number | null;
+  percentage: number | null;
+  submittedAt: string | null;
+  createdAt: string;
+}
+
+export async function getExamScores(accessToken: string, examId: string): Promise<ExamScore[]> {
+  return apiGet<ExamScore[]>(`/exams/${examId}/scores`, accessToken);
+}
+
 export async function getExamSummary(accessToken: string, examId: string): Promise<ExamSummary> {
   return apiGet<ExamSummary>(`/exams/${examId}/summary`, accessToken);
 }
@@ -657,6 +674,128 @@ export async function assignTimeExtension(
   payload: { studentId?: string; studentEmail?: string; timeExtensionMinutes: number; notes?: string }
 ): Promise<AccommodationRequest> {
   return apiPost<AccommodationRequest>(`/exams/${examId}/accommodations/assign`, accessToken, payload);
+}
+
+// --- Violations API ---
+export interface IntegrityViolation {
+  id: string;
+  attemptId: string;
+  violationType: string;
+  severity: "low" | "medium" | "high" | "critical";
+  details: Record<string, unknown>;
+  autoDetected: boolean;
+  reviewed: boolean;
+  reviewedById: string | null;
+  reviewedAt: string | null;
+  actionTaken: string | null;
+  createdAt: string;
+  attempt?: { studentId: string; examId: string };
+}
+
+export async function listViolationsForExam(accessToken: string, examId: string): Promise<IntegrityViolation[]> {
+  return apiGet<IntegrityViolation[]>(`/exams/${examId}/violations`, accessToken);
+}
+
+export async function listViolationsForAttempt(accessToken: string, attemptId: string): Promise<IntegrityViolation[]> {
+  return apiGet<IntegrityViolation[]>(`/attempts/${attemptId}/violations`, accessToken);
+}
+
+export async function reviewViolation(
+  accessToken: string,
+  violationId: string,
+  payload: { reviewed?: boolean; actionTaken?: string; notes?: string }
+): Promise<IntegrityViolation> {
+  return apiPatch<IntegrityViolation>(`/violations/${violationId}`, accessToken, payload);
+}
+
+// --- Audit Logs API ---
+export interface AuditLog {
+  id: string;
+  attemptId: string;
+  eventType: string;
+  eventData: Record<string, unknown>;
+  clientTimestamp: string | null;
+  serverTimestamp: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  previousLogHash: string | null;
+  logHash: string;
+  createdAt: string;
+}
+
+export interface AuditChainVerification {
+  valid: boolean;
+  firstBrokenIndex?: number;
+  logId?: string;
+}
+
+export async function listAuditLogs(accessToken: string, attemptId: string): Promise<AuditLog[]> {
+  return apiGet<AuditLog[]>(`/attempts/${attemptId}/audit`, accessToken);
+}
+
+export async function verifyAuditChain(accessToken: string, attemptId: string): Promise<AuditChainVerification> {
+  return apiGet<AuditChainVerification>(`/attempts/${attemptId}/verify-audit`, accessToken);
+}
+
+// --- Monitoring API ---
+export interface ExamAttemptForMonitoring {
+  attemptId: string;
+  studentId: string;
+  student: { id: string; firstName: string; lastName: string; email: string };
+  attemptNumber: number;
+  status: string;
+  serverStartTime: string | null;
+  serverSubmitTime: string | null;
+  lastCheckpointTime: string | null;
+  score: number;
+  maxScore: number;
+  percentage: number;
+  questionsAnswered: number;
+  violationCount: number;
+  connectionIssues: number;
+  tamperDetected: boolean;
+}
+
+export async function getExamAttempts(accessToken: string, examId: string): Promise<ExamAttemptForMonitoring[]> {
+  return apiGet<ExamAttemptForMonitoring[]>(`/exams/${examId}/attempts`, accessToken);
+}
+
+// --- Grading API ---
+export interface AttemptResult {
+  id: string;
+  examId: string;
+  exam: { id: string; title: string; createdById: string };
+  studentId: string;
+  student: { id: string; firstName: string; lastName: string; email: string };
+  status: string;
+  score: number | null;
+  maxScore: number | null;
+  percentage: number | null;
+  serverSubmitTime: string | null;
+  answers: Array<{
+    id: string;
+    questionId: string;
+    questionText: string | null;
+    questionType: string | null;
+    points: number | null;
+    answerText: string | null;
+    answerData: unknown;
+    isCorrect: boolean | null;
+    pointsAwarded: number | null;
+    feedback: string | null;
+  }>;
+}
+
+export async function getAttemptResult(accessToken: string, attemptId: string): Promise<AttemptResult> {
+  return apiGet<AttemptResult>(`/attempts/${attemptId}/result`, accessToken);
+}
+
+export async function manualGradeAnswer(
+  accessToken: string,
+  answerId: string,
+  payload: { pointsAwarded?: number; feedback?: string; isCorrect?: boolean }
+): Promise<unknown> {
+  return apiPatch(`/answers/${answerId}`, accessToken, payload);
 }
 
 // --- Attempts API (student exam flow) ---
@@ -830,6 +969,111 @@ export async function getAnswersForAttempt(
   attemptId: string
 ): Promise<{ questionId: string; answerText: string | null; answerData: unknown; version: number }[]> {
   return apiGet(`/attempts/${attemptId}/answers`, accessToken);
+}
+
+export interface PostAuditLogPayload {
+  eventType: string;
+  eventData?: unknown;
+  clientTimestamp?: string;
+}
+
+export async function postAuditLog(
+  accessToken: string,
+  attemptId: string,
+  payload: PostAuditLogPayload
+): Promise<AuditLog> {
+  return apiPost<AuditLog>(`/attempts/${attemptId}/audit`, accessToken, payload);
+}
+
+// --- Dashboard API ---
+export interface DashboardStats {
+  activeExams: number;
+  upcomingExams: number;
+  integrityAlerts: number;
+  totalExams: number;
+}
+
+export async function getDashboardStats(
+  accessToken: string
+): Promise<DashboardStats> {
+  return apiGet<DashboardStats>("/dashboard/stats", accessToken);
+}
+
+
+// --- AI (Gemini) API ---
+export interface GenerateQuestionsPayload {
+  topic: string;
+  subject?: string;
+  count?: number;
+  questionType?: "multiple_choice" | "true_false" | "short_answer" | "essay" | "code";
+  difficultyLevel?: number;
+}
+
+export interface GeneratedQuestion {
+  questionText: string;
+  questionType: string;
+  options?: string[];
+  correctAnswer?: string | number;
+  difficultyLevel?: number;
+  points?: number;
+}
+
+export interface GenerateQuestionsResponse {
+  questions: GeneratedQuestion[];
+}
+
+export async function generateQuestions(
+  accessToken: string,
+  payload: GenerateQuestionsPayload
+): Promise<GenerateQuestionsResponse> {
+  return apiPost<GenerateQuestionsResponse>("/ai/generate-questions", accessToken, payload);
+}
+
+export interface ChatPayload {
+  prompt: string;
+}
+
+export interface ChatResponse {
+  response: string;
+}
+
+export async function aiChat(accessToken: string, payload: ChatPayload): Promise<ChatResponse> {
+  return apiPost<ChatResponse>("/ai/chat", accessToken, payload);
+}
+
+export interface GenerateSummaryPayload {
+  attemptId: string;
+  auditLogs: AuditLog[];
+}
+
+export interface GenerateSummaryResponse {
+  summary: string;
+}
+
+export async function generateAuditSummary(
+  accessToken: string,
+  payload: GenerateSummaryPayload
+): Promise<GenerateSummaryResponse> {
+  // Use chat endpoint with a formatted prompt
+  const prompt = `Analyze the following audit logs for a student exam attempt and provide a concise summary of their actions, highlighting any integrity concerns or notable patterns:
+
+Attempt ID: ${payload.attemptId}
+Total Events: ${payload.auditLogs.length}
+
+Events:
+${payload.auditLogs.map((log, i) => 
+  `${i + 1}. [${new Date(log.serverTimestamp).toLocaleString()}] ${log.eventType}: ${JSON.stringify(log.eventData)}`
+).join('\n')}
+
+Please provide a clear, structured summary that includes:
+1. Overall exam activity timeline
+2. Any integrity violations or suspicious behavior
+3. Connection stability (offline/online events)
+4. Key actions taken by the student
+5. Recommendations if any concerns are identified`;
+
+  const chatResponse = await aiChat(accessToken, { prompt });
+  return { summary: chatResponse.response };
 }
 
 export { API_BASE, AUTH_PREFIX };

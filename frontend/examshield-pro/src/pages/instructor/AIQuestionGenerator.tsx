@@ -16,11 +16,11 @@ import {
   Bot, Send, User, Sparkles, BookOpen, CheckCircle,
   Loader2, Plus, ArrowRight,
 } from "lucide-react";
-import { useAppDispatch, useAppSelector } from "@/hooks/useAppDispatch";
-import { addQuestion } from "@/store/slices/dataSlice";
+import { useAppSelector } from "@/hooks/useAppDispatch";
 import type { Question } from "@/data/mockData";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
+import * as api from "@/lib/api";
 
 interface ChatMessage {
   id: string;
@@ -29,7 +29,9 @@ interface ChatMessage {
   questions?: Question[];
 }
 
-// Hardcoded question banks organized by topic keywords
+// Note: This is a demo/template generator. In production, this would integrate with an AI service.
+// For now, it generates template questions that can be saved to question banks.
+// Hardcoded question templates organized by topic keywords (for demo purposes only)
 const questionBank: Record<string, Record<string, Array<{ text: string; options?: string[]; correctAnswer?: number }>>> = {
   "data structure": {
     mcq: [
@@ -209,14 +211,15 @@ function generateQuestions(
 }
 
 const AIQuestionGenerator = () => {
-  const dispatch = useAppDispatch();
-  const { exams } = useAppSelector((s) => s.data);
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
+  const [questionBanks, setQuestionBanks] = useState<api.ApiQuestionBank[]>([]);
+  const [selectedBankId, setSelectedBankId] = useState<string>("");
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
-      content: "Hello! 👋 I'm your AI Question Generator. I can create exam questions based on your course materials.\n\nTell me the **topic**, **question type** (MCQ, True/False, Essay, Others), **difficulty** (Easy, Medium, Hard), and **marks per question**, and I'll generate them for you!\n\nYou can also specify how many questions you'd like.",
+      content: "Hello! 👋 I'm your AI Question Generator. I can create exam questions based on your course materials.\n\n**Note:** This is a demo template generator. Select a question bank, then tell me the **topic**, **question type** (MCQ, True/False, Essay, Others), **difficulty** (Easy, Medium, Hard), and **marks per question**, and I'll generate template questions for you!\n\nYou can also specify how many questions you'd like.",
     },
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -229,20 +232,38 @@ const AIQuestionGenerator = () => {
   const [marks, setMarks] = useState("4");
   const [count, setCount] = useState("3");
 
-  const targetExamId = exams.length > 0 ? exams[0].id : "1";
+  useEffect(() => {
+    const fetchBanks = async () => {
+      if (!accessToken) return;
+      try {
+        const list = await api.listQuestionBanks(accessToken);
+        setQuestionBanks(list);
+        if (list.length > 0 && !selectedBankId) {
+          setSelectedBankId(list[0].id);
+        }
+      } catch {
+        toast({ title: "Failed to load question banks", variant: "destructive" });
+      }
+    };
+    void fetchBanks();
+  }, [accessToken, selectedBankId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!topic.trim()) {
       toast({ title: "Please enter a topic", variant: "destructive" });
       return;
     }
+    if (!selectedBankId || !accessToken) {
+      toast({ title: "Please select a question bank", variant: "destructive" });
+      return;
+    }
 
     const marksNum = parseInt(marks) || 4;
-    const countNum = Math.min(parseInt(count) || 3, 10);
+    const countNum = Math.min(parseInt(count) || 3, 20);
 
     // Add user message
     const userMsg: ChatMessage = {
@@ -254,20 +275,52 @@ const AIQuestionGenerator = () => {
     setMessages((prev) => [...prev, userMsg]);
     setIsGenerating(true);
 
-    // Simulate AI thinking delay
-    setTimeout(() => {
-      const { questions: generated, message } = generateQuestions(
-        topic, type, difficulty, marksNum, countNum, targetExamId
-      );
+    try {
+      // Call Gemini API
+      const UI_TYPE_TO_API: Record<Question["type"], string> = {
+        mcq: "multiple_choice",
+        "true-false": "true_false",
+        essay: "essay",
+        others: "short_answer",
+      };
+      const DIFF_API = (d: Question["difficulty"]) => (d === "easy" ? 1 : d === "hard" ? 3 : 2);
 
-      // Add to Redux question bank
-      generated.forEach((q) => dispatch(addQuestion(q)));
+      const response = await api.generateQuestions(accessToken, {
+        topic: topic.trim(),
+        count: countNum,
+        questionType: UI_TYPE_TO_API[type] as any,
+        difficultyLevel: DIFF_API(difficulty),
+      });
+
+      const generatedQuestions = response.questions.map((q): Question => ({
+        id: crypto.randomUUID(),
+        examId: selectedBankId,
+        type,
+        text: q.questionText,
+        options: Array.isArray(q.options) ? q.options : undefined,
+        correctAnswer: typeof q.correctAnswer === "number" ? q.correctAnswer : undefined,
+        difficulty,
+        points: q.points ?? marksNum,
+      }));
+
+      // Save to backend question bank
+      for (const q of generatedQuestions) {
+        await api.createQuestion(accessToken, {
+          questionBankId: selectedBankId,
+          questionText: q.text,
+          questionType: UI_TYPE_TO_API[q.type],
+          difficultyLevel: DIFF_API(q.difficulty),
+          points: q.points,
+          options: q.options ?? undefined,
+          correctAnswer: q.correctAnswer,
+        });
+      }
 
       const assistantMsg: ChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: message,
-        questions: generated,
+        content: `I've generated **${generatedQuestions.length} ${difficulty} ${type.toUpperCase()} question${generatedQuestions.length > 1 ? "s" : ""}** on **${topic}** (${marksNum} marks each) using AI. They've been added to your Question Bank!`,
+        questions: generatedQuestions,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
@@ -276,9 +329,16 @@ const AIQuestionGenerator = () => {
 
       toast({
         title: "Questions Generated!",
-        description: `${generated.length} question${generated.length > 1 ? "s" : ""} added to the Question Bank.`,
+        description: `${generatedQuestions.length} question${generatedQuestions.length > 1 ? "s" : ""} added to the Question Bank.`,
       });
-    }, 1500 + Math.random() * 1000);
+    } catch (e) {
+      toast({
+        title: "Failed to generate questions",
+        description: e instanceof Error ? e.message : "Unknown error. Please check if Gemini API is configured.",
+        variant: "destructive",
+      });
+      setIsGenerating(false);
+    }
   };
 
   return (
@@ -400,6 +460,30 @@ const AIQuestionGenerator = () => {
 
         {/* Input Area */}
         <motion.div variants={fadeInUp} className="card-premium p-4 rounded-2xl border-0">
+          {questionBanks.length > 0 && (
+            <div className="mb-3">
+              <label className="text-xs text-muted-foreground mb-1 block">Question Bank</label>
+              <Select value={selectedBankId} onValueChange={setSelectedBankId}>
+                <SelectTrigger className="h-9 text-sm">
+                  <SelectValue placeholder="Select question bank" />
+                </SelectTrigger>
+                <SelectContent>
+                  {questionBanks.map((bank) => (
+                    <SelectItem key={bank.id} value={bank.id}>
+                      {bank.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {questionBanks.length === 0 && (
+            <div className="mb-3 p-3 rounded-lg bg-accent/5 border border-accent/20">
+              <p className="text-xs text-muted-foreground">
+                No question banks found. Create one in the Question Bank page first.
+              </p>
+            </div>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
             <div>
               <label className="text-xs text-muted-foreground mb-1 block">Type</label>

@@ -80,9 +80,13 @@ import gradingRoutes from './routes/grading.routes.js';
 import violationRoutes from "./routes/violation.routes.js";
 import geminiRoutes from "./routes/gemini.routes.js";
 import emailScheduleRoutes from "./routes/emailSchedule.routes.js";
+import dashboardRoutes from "./routes/dashboard.routes.js";
 
 // ---- AI (Gemini) - instructor only ----
 app.use(`${API_PREFIX}/ai`, geminiRoutes);
+
+// ---- Dashboard routes ----
+app.use(`${API_PREFIX}/dashboard`, dashboardRoutes);
 
 // ---- Part 2 routes (exam taking, sync, integrity) ----
 app.use(`${API_PREFIX}/attempts`, attemptRoutes);

@@ -19,8 +19,6 @@ const ExamComplete = () => {
   const [copied, setCopied] = useState(false);
 
   const submissionId = `ES-${Date.now().toString(36).toUpperCase()}`;
-  const blockchainHash = `0x${Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`;
-  const txHash = `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`;
   const answeredCount = Object.keys(answers).length;
 
   const handleCopy = () => {
@@ -31,7 +29,8 @@ const ExamComplete = () => {
 
   const handleBackToDashboard = () => {
     dispatch(resetExam());
-    navigate("/student/dashboard");
+    // Force refresh by navigating with a timestamp to trigger useEffect
+    navigate("/student/dashboard", { replace: true, state: { refresh: Date.now() } });
   };
 
   const handleDownloadReceipt = () => {
@@ -45,18 +44,9 @@ const ExamComplete = () => {
       `Timestamp:         ${new Date().toLocaleString()}`,
       `Questions Answered: ${answeredCount}/${questions.length}`,
       "",
-      "───────────────────────────────────────────",
-      "           BLOCKCHAIN VERIFICATION",
-      "───────────────────────────────────────────",
-      "",
-      `Blockchain Hash:   ${blockchainHash}`,
-      `Transaction Hash:  ${txHash}`,
-      `Status:            Verified ✓`,
-      "",
       "═══════════════════════════════════════════",
       "  This receipt confirms your exam submission",
-      "  has been recorded and verified on the",
-      "  blockchain for tamper-proof integrity.",
+      "  has been recorded successfully.",
       "═══════════════════════════════════════════",
     ].join("\n");
 
@@ -170,22 +160,6 @@ const ExamComplete = () => {
               <span className="text-foreground">{answeredCount}/{questions.length}</span>
             </div>
 
-            <div className="pt-3 border-t border-border">
-              <div className="flex items-center gap-2 mb-2">
-                <div className="w-2 h-2 rounded-full bg-success" />
-                <span className="text-success font-medium">Verified on Blockchain</span>
-              </div>
-              <p className="text-xs text-muted-foreground font-mono break-all">{blockchainHash}</p>
-              <a
-                href={`https://etherscan.io/tx/${txHash}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-primary hover:underline mt-2"
-              >
-                View on Blockchain Explorer
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
           </div>
         </motion.div>
 

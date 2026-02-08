@@ -284,9 +284,9 @@ const InstructorAnalytics = () => {
                                   <Badge variant="outline">{student.status}</Badge>
                                 </td>
                                 <td className="py-3 px-2">
-                                  {student.percentage > 0 ? (
-                                    <span className={`font-medium ${student.percentage >= 70 ? "text-success" : "text-destructive"}`}>
-                                    {student.percentage.toFixed(1)}%
+                                  {student.percentage != null && !isNaN(Number(student.percentage)) && Number(student.percentage) > 0 ? (
+                                    <span className={`font-medium ${Number(student.percentage) >= 70 ? "text-success" : "text-destructive"}`}>
+                                    {Number(student.percentage).toFixed(1)}%
                                   </span>
                                   ) : (
                                     <span className="text-muted-foreground">—</span>
