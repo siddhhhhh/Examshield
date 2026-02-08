@@ -86,39 +86,48 @@ export const HeroSection = () => {
 
   return (
     <section ref={sectionRef} className="relative overflow-hidden min-h-[100vh] flex items-center">
-      {/* Animated cosmic background */}
-      <div className="absolute inset-0 bg-gradient-to-br from-background via-background to-secondary/5" />
+      {/* Dynamic animated background with mesh gradient */}
+      <div className="absolute inset-0 gradient-mesh" />
+      <div className="absolute inset-0 bg-gradient-to-br from-background via-background/95 to-background/90" />
       
       {/* Background Boxes */}
-      <Boxes className="opacity-[0.12]" />
+      <Boxes className="opacity-[0.08]" />
 
-      {/* Interactive grid */}
-      <InteractiveGrid />
+      {/* Interactive grid - pointer events enabled for interactivity */}
+      <div className="absolute inset-0" style={{ pointerEvents: 'auto' }}>
+        <InteractiveGrid />
+      </div>
 
-      {/* Floating orbs */}
-      <motion.div
-        animate={{
-          scale: [1, 1.2, 1],
-          opacity: [0.3, 0.5, 0.3],
-        }}
-        transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
-        className="absolute top-20 -left-32 w-[500px] h-[500px] bg-primary/10 rounded-full blur-[120px]"
-      />
+      {/* Enhanced floating orbs with 3D depth */}
       <motion.div
         animate={{
           scale: [1, 1.3, 1],
-          opacity: [0.2, 0.4, 0.2],
+          opacity: [0.2, 0.5, 0.2],
+          rotateZ: [0, 180, 360],
         }}
-        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut", delay: 2 }}
-        className="absolute bottom-20 -right-32 w-[400px] h-[400px] bg-accent/10 rounded-full blur-[100px]"
+        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
+        className="absolute top-20 -left-32 w-[500px] h-[500px] bg-primary/10 rounded-full blur-[120px]"
+        style={{ filter: 'blur(120px)' }}
       />
       <motion.div
         animate={{
-          scale: [1, 1.1, 1],
-          opacity: [0.15, 0.3, 0.15],
+          scale: [1, 1.4, 1],
+          opacity: [0.15, 0.4, 0.15],
+          rotateZ: [360, 180, 0],
         }}
-        transition={{ duration: 6, repeat: Infinity, ease: "easeInOut", delay: 1 }}
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-secondary/10 rounded-full blur-[150px]"
+        transition={{ duration: 12, repeat: Infinity, ease: "easeInOut", delay: 2 }}
+        className="absolute bottom-20 -right-32 w-[500px] h-[500px] bg-accent/10 rounded-full blur-[100px]"
+        style={{ filter: 'blur(100px)' }}
+      />
+      <motion.div
+        animate={{
+          scale: [1, 1.2, 1],
+          opacity: [0.1, 0.3, 0.1],
+          rotateZ: [0, 90, 180],
+        }}
+        transition={{ duration: 8, repeat: Infinity, ease: "easeInOut", delay: 1 }}
+        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-secondary/10 rounded-full blur-[150px]"
+        style={{ filter: 'blur(150px)' }}
       />
 
       <div
@@ -132,27 +141,68 @@ export const HeroSection = () => {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
           >
-            {/* Badge */}
+            {/* Badge with enhanced glow */}
             <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.2 }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold tracking-wide uppercase bg-primary/10 text-primary border border-primary/20 mb-8"
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ delay: 0.2, duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+              whileHover={{ scale: 1.05, y: -2 }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold tracking-wide uppercase bg-gradient-to-r from-primary/10 via-accent/10 to-primary/10 text-primary border border-primary/20 mb-8 shadow-lg shadow-primary/10 animate-gradient cursor-default"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 3, repeat: Infinity, ease: "linear" }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </motion.div>
               Next-Generation Examination Platform
             </motion.div>
 
-            {/* Headline */}
+            {/* Headline with staggered word animation */}
             <motion.h1
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
               transition={{ delay: 0.3, duration: 0.8 }}
               className="text-5xl sm:text-6xl md:text-7xl font-black tracking-tight text-foreground leading-[1.05] mb-4"
             >
-              Exam Excellence,
+              {["Exam", "Excellence,"].map((word, i) => (
+                <motion.span
+                  key={i}
+                  initial={{ opacity: 0, y: 30, rotateX: 90 }}
+                  animate={{ opacity: 1, y: 0, rotateX: 0 }}
+                  transition={{ 
+                    delay: 0.4 + i * 0.1, 
+                    duration: 0.8,
+                    ease: [0.22, 1, 0.36, 1]
+                  }}
+                  className="inline-block mr-[0.3em]"
+                  style={{ transformOrigin: "bottom" }}
+                >
+                  {word}
+                </motion.span>
+              ))}
               <br />
-              <span className="text-gradient">Zero Compromises</span>
+              <motion.span
+                initial={{ opacity: 0, y: 30, backgroundPosition: "0% 50%" }}
+                animate={{ 
+                  opacity: 1, 
+                  y: 0,
+                  backgroundPosition: ["0% 50%", "100% 50%", "0% 50%"],
+                }}
+                transition={{ 
+                  opacity: { delay: 0.6, duration: 0.8 },
+                  y: { delay: 0.6, duration: 0.8, ease: [0.22, 1, 0.36, 1] },
+                  backgroundPosition: { 
+                    duration: 5, 
+                    repeat: Infinity, 
+                    ease: "linear" 
+                  }
+                }}
+                className="text-gradient inline-block"
+                style={{ backgroundSize: "200% 200%" }}
+              >
+                Zero Compromises
+              </motion.span>
             </motion.h1>
 
             {/* Subheadline */}
@@ -192,75 +242,139 @@ export const HeroSection = () => {
               ))}
             </motion.div>
 
-            {/* CTAs */}
+            {/* CTAs with enhanced animations */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.7 }}
               className="flex flex-wrap gap-4"
             >
-              <Button
-                size="lg"
-                className="gradient-primary text-primary-foreground border-0 px-8 text-base h-14 rounded-xl shadow-lg shadow-primary/25 hover:shadow-xl hover:shadow-primary/30 transition-all group"
-                onClick={() => navigate("/login")}
+              <motion.div
+                whileHover={{ scale: 1.05, y: -2 }}
+                whileTap={{ scale: 0.98 }}
               >
-                Start Free Trial
-                <ChevronRight className="ml-1 h-5 w-5 group-hover:translate-x-1 transition-transform" />
-              </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                className="px-8 text-base h-14 rounded-xl border-border hover:bg-muted/50 group"
+                <Button
+                  size="lg"
+                  className="relative gradient-primary text-primary-foreground border-0 px-8 text-base h-14 rounded-xl shadow-lg shadow-primary/25 hover:shadow-2xl hover:shadow-primary/40 transition-all group overflow-hidden"
+                  onClick={() => navigate("/login")}
+                >
+                  {/* Animated background shine */}
+                  <motion.div
+                    className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent"
+                    initial={{ x: "-100%" }}
+                    whileHover={{ x: "100%" }}
+                    transition={{ duration: 0.6, ease: "easeInOut" }}
+                  />
+                  <span className="relative z-10 flex items-center">
+                    Start Free Trial
+                    <ChevronRight className="ml-1 h-5 w-5 group-hover:translate-x-1 transition-transform" />
+                  </span>
+                </Button>
+              </motion.div>
+              <motion.div
+                whileHover={{ scale: 1.05, y: -2 }}
+                whileTap={{ scale: 0.98 }}
               >
-                <Play className="mr-2 h-4 w-4 group-hover:scale-110 transition-transform" />
-                Watch Demo
-              </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  className="px-8 text-base h-14 rounded-xl border-border hover:bg-muted/50 hover:border-primary/30 transition-all group backdrop-blur-sm"
+                >
+                  <Play className="mr-2 h-4 w-4 group-hover:scale-110 transition-transform" />
+                  Watch Demo
+                </Button>
+              </motion.div>
             </motion.div>
           </motion.div>
 
-          {/* Right - 3D Interactive Visual */}
+          {/* Right - Enhanced 3D Interactive Visual */}
           <div
             ref={visualRef}
             className="hidden lg:block relative"
-            style={{ perspective: "1200px", opacity: 0 }}
+            style={{ perspective: "1500px", opacity: 0 }}
           >
             <motion.div
-              style={{ rotateX: rotateXSpring, rotateY: rotateYSpring }}
+              style={{ 
+                rotateX: rotateXSpring, 
+                rotateY: rotateYSpring,
+                transformStyle: "preserve-3d",
+              }}
               onMouseMove={handleMouseMove}
               onMouseLeave={handleMouseLeave}
               className="relative"
             >
-              {/* Main card with glassmorphism */}
-              <div className="relative p-1 rounded-3xl bg-gradient-to-br from-primary/20 via-border to-accent/20">
-                <div className="bg-card/95 backdrop-blur-xl rounded-[22px] p-6 relative overflow-hidden">
-                  {/* Subtle inner glow */}
-                  <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-accent/5" />
+              {/* Main card with premium glassmorphism */}
+              <motion.div
+                className="relative p-1 rounded-3xl bg-gradient-to-br from-primary/30 via-border to-accent/30"
+                whileHover={{ scale: 1.02 }}
+                transition={{ duration: 0.3 }}
+              >
+                <div className="bg-card/95 backdrop-blur-2xl rounded-[22px] p-6 relative overflow-hidden shadow-2xl">
+                  {/* Animated gradient overlay */}
+                  <motion.div 
+                    className="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-accent/10"
+                    animate={{ 
+                      backgroundPosition: ["0% 0%", "100% 100%", "0% 0%"],
+                    }}
+                    transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
+                    style={{ backgroundSize: "200% 200%" }}
+                  />
                   
                   <div className="relative z-10">
                     <div className="flex items-center gap-3 mb-5">
-                      <div className="w-3 h-3 rounded-full bg-success animate-pulse" />
+                      <motion.div 
+                        className="w-3 h-3 rounded-full bg-success"
+                        animate={{ scale: [1, 1.2, 1], opacity: [1, 0.7, 1] }}
+                        transition={{ duration: 2, repeat: Infinity }}
+                      />
                       <span className="text-sm font-medium text-foreground">Live Exam Session</span>
-                      <span className="ml-auto text-xs text-muted-foreground font-mono bg-muted px-2 py-0.5 rounded">CS301</span>
+                      <span className="ml-auto text-xs text-muted-foreground font-mono bg-muted/80 px-2 py-0.5 rounded backdrop-blur-sm">CS301</span>
                     </div>
                     
                     <div className="space-y-4">
-                      <div className="flex items-center justify-between p-4 rounded-xl bg-muted/50 border border-border/50">
+                      <motion.div 
+                        className="flex items-center justify-between p-4 rounded-xl bg-gradient-to-br from-muted/70 to-muted/50 border border-border/50 backdrop-blur-sm"
+                        whileHover={{ scale: 1.02, y: -2 }}
+                        transition={{ duration: 0.2 }}
+                      >
                         <span className="text-sm font-medium text-foreground">Advanced Data Structures</span>
-                        <span className="text-lg font-mono font-bold text-primary">45:23</span>
-                      </div>
+                        <motion.span 
+                          className="text-lg font-mono font-bold text-gradient"
+                          animate={{ scale: [1, 1.05, 1] }}
+                          transition={{ duration: 1, repeat: Infinity }}
+                        >
+                          45:23
+                        </motion.span>
+                      </motion.div>
                       
                       <div className="grid grid-cols-5 gap-2">
                         {Array.from({ length: 10 }, (_, i) => (
                           <motion.div
                             key={i}
-                            initial={{ opacity: 0, scale: 0 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            transition={{ delay: 1.2 + i * 0.05, type: "spring", stiffness: 300 }}
-                            className={`h-10 rounded-lg flex items-center justify-center text-xs font-medium transition-all duration-300 ${
-                              i < 6 ? "bg-primary/15 text-primary border border-primary/20" :
-                              i === 6 ? "bg-accent/20 text-accent border-2 border-accent/50 scale-110 shadow-lg shadow-accent/20" :
-                              "bg-muted text-muted-foreground"
+                            initial={{ opacity: 0, scale: 0, rotateY: -90 }}
+                            animate={{ opacity: 1, scale: 1, rotateY: 0 }}
+                            transition={{ 
+                              delay: 1.2 + i * 0.05, 
+                              type: "spring", 
+                              stiffness: 300,
+                              damping: 20 
+                            }}
+                            whileHover={{ 
+                              scale: 1.1, 
+                              y: -4,
+                              boxShadow: i < 7 
+                                ? "0 8px 20px hsl(var(--primary) / 0.3)" 
+                                : "0 8px 20px hsl(var(--accent) / 0.3)",
+                              transition: { duration: 0.2 }
+                            }}
+                            className={`h-10 rounded-lg flex items-center justify-center text-xs font-semibold transition-all duration-300 cursor-pointer ${
+                              i < 6 
+                                ? "bg-gradient-to-br from-primary/20 to-primary/10 text-primary border border-primary/30" 
+                                : i === 6 
+                                  ? "bg-gradient-to-br from-accent/30 to-accent/20 text-accent border-2 border-accent/50 scale-110 shadow-lg shadow-accent/20" 
+                                  : "bg-muted/60 text-muted-foreground hover:bg-muted border border-border/30"
                             }`}
+                            style={{ transformStyle: "preserve-3d" }}
                           >
                             {i + 1}
                           </motion.div>
@@ -268,7 +382,7 @@ export const HeroSection = () => {
                       </div>
                       
                       <div className="flex items-center gap-3 pt-2">
-                        <div className="h-2.5 flex-1 rounded-full bg-muted overflow-hidden">
+                        <div className="h-2.5 flex-1 rounded-full bg-muted/50 overflow-hidden backdrop-blur-sm border border-border/30">
                           <motion.div
                             className="h-full rounded-full gradient-primary"
                             initial={{ width: "0%" }}
@@ -281,58 +395,86 @@ export const HeroSection = () => {
                     </div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
 
-              {/* Floating accent cards */}
+              {/* Enhanced floating accent cards with 3D depth */}
               <motion.div
-                initial={{ opacity: 0, y: 20, x: 20 }}
-                animate={{ opacity: 1, y: 0, x: 0 }}
-                transition={{ delay: 1.3 }}
+                initial={{ opacity: 0, y: 20, x: 20, rotateZ: -10 }}
+                animate={{ opacity: 1, y: 0, x: 0, rotateZ: 0 }}
+                transition={{ delay: 1.3, type: "spring" }}
                 className="absolute -top-6 -right-6"
+                style={{ transformStyle: "preserve-3d" }}
               >
                 <motion.div
-                  animate={{ y: [0, -8, 0] }}
+                  animate={{ 
+                    y: [0, -10, 0],
+                    rotateZ: [0, 5, 0],
+                  }}
                   transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
-                  className="p-3 rounded-xl bg-card border border-border shadow-xl backdrop-blur-sm"
+                  className="p-3 rounded-xl bg-card/95 border border-border shadow-2xl backdrop-blur-md"
+                  whileHover={{ scale: 1.1, rotateZ: 5 }}
                 >
                   <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-success" />
+                    <motion.div 
+                      className="w-2 h-2 rounded-full bg-success"
+                      animate={{ scale: [1, 1.3, 1] }}
+                      transition={{ duration: 2, repeat: Infinity }}
+                    />
                     <span className="text-xs font-medium text-foreground">All Saved ✓</span>
                   </div>
                 </motion.div>
               </motion.div>
 
               <motion.div
-                initial={{ opacity: 0, y: -20, x: -20 }}
-                animate={{ opacity: 1, y: 0, x: 0 }}
-                transition={{ delay: 1.5 }}
+                initial={{ opacity: 0, y: -20, x: -20, rotateZ: 10 }}
+                animate={{ opacity: 1, y: 0, x: 0, rotateZ: 0 }}
+                transition={{ delay: 1.5, type: "spring" }}
                 className="absolute -bottom-6 -left-6"
+                style={{ transformStyle: "preserve-3d" }}
               >
                 <motion.div
-                  animate={{ y: [0, 6, 0] }}
+                  animate={{ 
+                    y: [0, 8, 0],
+                    rotateZ: [0, -5, 0],
+                  }}
                   transition={{ duration: 4, repeat: Infinity, ease: "easeInOut", delay: 0.5 }}
-                  className="p-3 rounded-xl bg-card border border-border shadow-xl backdrop-blur-sm"
+                  className="p-3 rounded-xl bg-card/95 border border-primary/30 shadow-2xl backdrop-blur-md"
+                  whileHover={{ scale: 1.1, rotateZ: -5 }}
                 >
                   <div className="flex items-center gap-2">
-                    <Lock className="h-3.5 w-3.5 text-primary" />
+                    <motion.div
+                      animate={{ rotate: [0, 360] }}
+                      transition={{ duration: 3, repeat: Infinity, ease: "linear" }}
+                    >
+                      <Lock className="h-3.5 w-3.5 text-primary" />
+                    </motion.div>
                     <span className="text-xs font-medium text-foreground">Blockchain Verified</span>
                   </div>
                 </motion.div>
               </motion.div>
 
               <motion.div
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 1.7 }}
+                initial={{ opacity: 0, x: 20, scale: 0.8 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                transition={{ delay: 1.7, type: "spring" }}
                 className="absolute top-1/2 -right-16 -translate-y-1/2"
               >
                 <motion.div
-                  animate={{ y: [0, -5, 0] }}
+                  animate={{ 
+                    y: [0, -6, 0],
+                    scale: [1, 1.05, 1],
+                  }}
                   transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut", delay: 1 }}
-                  className="p-2.5 rounded-lg bg-success/10 border border-success/30 shadow-lg"
+                  className="p-2.5 rounded-lg bg-gradient-to-br from-success/20 to-success/10 border border-success/30 shadow-xl backdrop-blur-sm"
+                  whileHover={{ scale: 1.15 }}
                 >
                   <div className="flex items-center gap-1.5">
-                    <Wifi className="h-3 w-3 text-success" />
+                    <motion.div
+                      animate={{ scale: [1, 1.2, 1] }}
+                      transition={{ duration: 1.5, repeat: Infinity }}
+                    >
+                      <Wifi className="h-3 w-3 text-success" />
+                    </motion.div>
                     <span className="text-[10px] font-medium text-success">Online</span>
                   </div>
                 </motion.div>

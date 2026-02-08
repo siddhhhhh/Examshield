@@ -5,6 +5,7 @@ interface GlowingOrbProps {
   color?: "primary" | "accent" | "secondary";
   size?: "sm" | "md" | "lg" | "xl";
   delay?: number;
+  animate?: boolean;
 }
 
 const colorMap = {
@@ -25,11 +26,24 @@ export const GlowingOrb = ({
   color = "primary",
   size = "md",
   delay = 0,
+  animate = true,
 }: GlowingOrbProps) => (
   <motion.div
-    initial={{ opacity: 0, scale: 0.8 }}
-    animate={{ opacity: 1, scale: 1 }}
-    transition={{ duration: 1.5, delay, ease: "easeOut" }}
+    initial={{ opacity: 0, scale: 0.5, rotate: 0 }}
+    animate={{
+      opacity: animate ? [0.3, 0.6, 0.3] : 1,
+      scale: animate ? [0.8, 1.2, 0.8] : 1,
+      rotate: animate ? [0, 180, 360] : 0,
+    }}
+    transition={{
+      duration: animate ? 8 : 1.5,
+      delay,
+      repeat: animate ? Infinity : 0,
+      ease: "easeInOut",
+    }}
     className={`absolute rounded-full bg-gradient-radial ${colorMap[color]} ${sizeMap[size]} blur-3xl ${className}`}
+    style={{
+      filter: `blur(${animate ? '80px' : '60px'})`,
+    }}
   />
 );
