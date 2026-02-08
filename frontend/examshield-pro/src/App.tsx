@@ -13,6 +13,7 @@ const Register = lazy(() => import("./pages/Register"));
 const Settings = lazy(() => import("./pages/Settings"));
 const StudentDashboard = lazy(() => import("./pages/student/Dashboard"));
 const StudentExams = lazy(() => import("./pages/student/Exams"));
+const StudentMockTest = lazy(() => import("./pages/student/MockTest"));
 const StudentResults = lazy(() => import("./pages/student/Results"));
 const StudentAccommodations = lazy(() => import("./pages/student/Accommodations"));
 const InstructorDashboard = lazy(() => import("./pages/instructor/Dashboard"));
@@ -74,6 +75,7 @@ const App = () => (
             {/* Student routes */}
             <Route path="/student/dashboard" element={<ProtectedRoute allowedRoles={["student"]}><StudentDashboard /></ProtectedRoute>} />
             <Route path="/student/exams" element={<ProtectedRoute allowedRoles={["student"]}><StudentExams /></ProtectedRoute>} />
+            <Route path="/student/mock-test" element={<ProtectedRoute allowedRoles={["student"]}><StudentMockTest /></ProtectedRoute>} />
             <Route path="/student/results" element={<ProtectedRoute allowedRoles={["student"]}><StudentResults /></ProtectedRoute>} />
             <Route path="/student/accommodations" element={<ProtectedRoute allowedRoles={["student"]}><StudentAccommodations /></ProtectedRoute>} />
 

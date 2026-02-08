@@ -129,4 +129,54 @@ export async function generateCustom(prompt) {
   return generateText(ai, fullPrompt);
 }
 
+/**
+ * Generate mock test questions for students. Uses subject and optional study materials.
+ * @param {Object} opts - subject, materials? (string), questionCount? (default 10)
+ * @returns {Promise<Array>} Array of { questionText, questionType, difficultyLevel, points, options?, correctAnswer }
+ */
+export async function generateMockTestQuestions(opts) {
+  const { subject, materials, questionCount = 10 } = opts;
+  if (!subject || typeof subject !== 'string' || !subject.trim()) {
+    throw new Error('subject is required');
+  }
+  const ai = getClient();
+  const count = Math.min(Math.max(Number(questionCount) || 10, 5), 25);
+  const materialsSection = materials && String(materials).trim()
+    ? `\n\nStudy materials (use these to base your questions on):\n---\n${String(materials).trim()}\n---\n`
+    : '\n\nGenerate questions based on general knowledge of the subject.\n';
+
+  const prompt = `You are an expert exam question writer. Generate a mock test for a student.
+
+Subject: ${subject.trim()}${materialsSection}
+
+Generate exactly ${count} questions. Use a mix: mostly multiple_choice (at least 70%), and 1-3 short_answer or true_false if appropriate.
+Use Markdown in questionText: **bold**, *italic*, \`code\`, lists where helpful.
+
+Return a valid JSON array only, no other text. Each object must have:
+- questionText (string, markdown)
+- questionType ("multiple_choice" | "true_false" | "short_answer" only)
+- difficultyLevel (number 1-5, optional)
+- points (number, default 1)
+- options (array of strings, required for multiple_choice and true_false)
+- correctAnswer (for MCQ: option letter "A","B","C","D"; for true_false: true or false; for short_answer: string)
+
+Example multiple_choice:
+{ "questionText": "What is the **time complexity** of binary search?", "questionType": "multiple_choice", "difficultyLevel": 2, "points": 1, "options": ["O(n)", "O(log n)", "O(n²)", "O(1)"], "correctAnswer": "B" }
+
+Output only the JSON array.`;
+
+  const text = await generateText(ai, prompt);
+  const cleaned = text.replace(/^[\s\S]*?\[/, '[').replace(/\][\s\S]*$/s, ']');
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    parsed = JSON.parse(text.replace(/```json?\s*/g, '').replace(/```/g, '').trim());
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('Gemini did not return a valid questions array');
+  }
+  return parsed.slice(0, Math.min(count, 25));
+}
+
 export { QUESTION_TYPES, GEMINI_MODEL };

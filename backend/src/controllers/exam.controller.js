@@ -7,6 +7,9 @@ import { logger } from '../utils/logger.js';
 const canAccessExam = (exam, userId, role) => {
   if (role === 'admin') return true;
   if (exam.createdById === userId) return true;
+  // Mock tests: only the creating student can access
+  const isMockTest = exam.settings && typeof exam.settings === 'object' && exam.settings.isMockTest === true;
+  if (isMockTest && role === 'student') return false;
   // Students may read published exams only (e.g. for pre-start / exam info)
   if (role === 'student' && exam.isPublished) return true;
   return false;
