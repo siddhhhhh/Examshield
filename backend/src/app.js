@@ -79,11 +79,15 @@ import accommodationRoutes from './routes/accommodation.routes.js';
 import gradingRoutes from './routes/grading.routes.js';
 import violationRoutes from "./routes/violation.routes.js";
 import geminiRoutes from "./routes/gemini.routes.js";
+import mockTestRoutes from "./routes/mockTest.routes.js";
 import emailScheduleRoutes from "./routes/emailSchedule.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 
 // ---- AI (Gemini) - instructor only ----
 app.use(`${API_PREFIX}/ai`, geminiRoutes);
+
+// ---- Mock Test - student only ----
+app.use(`${API_PREFIX}/mock-test`, mockTestRoutes);
 
 // ---- Dashboard routes ----
 app.use(`${API_PREFIX}/dashboard`, dashboardRoutes);

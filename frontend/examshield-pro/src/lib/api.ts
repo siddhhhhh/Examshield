@@ -1087,9 +1087,9 @@ Attempt ID: ${payload.attemptId}
 Total Events: ${payload.auditLogs.length}
 
 Events:
-${payload.auditLogs.map((log, i) => 
+${payload.auditLogs.map((log, i) =>
   `${i + 1}. [${new Date(log.serverTimestamp).toLocaleString()}] ${log.eventType}: ${JSON.stringify(log.eventData)}`
-).join('\n')}
+).join("\n")}
 
 Provide your response in Markdown with clear headers (##) and bullet points. Include:
 1. Overall exam activity timeline
@@ -1100,6 +1100,53 @@ Provide your response in Markdown with clear headers (##) and bullet points. Inc
 
   const chatResponse = await aiChat(accessToken, { prompt });
   return { summary: chatResponse.response };
+}
+
+// --- Mock Test API (student only) ---
+export interface CreateMockTestPayload {
+  subject: string;
+  materials?: string;
+  questionCount?: number;
+}
+
+export interface MockTestExam {
+  id: string;
+  title: string;
+  description: string | null;
+  durationMinutes: number;
+  startTime: string;
+  endTime: string;
+  questionCount: number;
+}
+
+export interface MockTestListItem {
+  id: string;
+  title: string;
+  description: string | null;
+  durationMinutes: number;
+  startTime: string;
+  endTime: string;
+  questionCount: number;
+  createdAt: string;
+  latestAttempt: {
+    id: string;
+    score: number | null;
+    maxScore: number | null;
+    percentage: number | null;
+    submittedAt: string | null;
+  } | null;
+}
+
+export async function createMockTest(
+  accessToken: string,
+  payload: CreateMockTestPayload
+): Promise<{ exam: MockTestExam }> {
+  return apiPost<{ exam: MockTestExam }>("/mock-test/generate", accessToken, payload);
+}
+
+export async function listMyMockTests(accessToken: string): Promise<MockTestListItem[]> {
+  const list = await apiGet<MockTestListItem[]>("/mock-test/list", accessToken);
+  return Array.isArray(list) ? list : [];
 }
 
 export { API_BASE, AUTH_PREFIX };
