@@ -26,6 +26,142 @@ import { toast } from "@/hooks/use-toast";
 import * as api from "@/lib/api";
 import type { AccommodationRequest, ApiExam, ApiUser } from "@/lib/api";
 
+function AccommodationRow({
+  acc,
+  statusConfig,
+  onApproveDeny,
+}: {
+  acc: AccommodationRequest;
+  statusConfig: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }>;
+  onApproveDeny: (status: "approved" | "denied", notes?: string) => Promise<void>;
+}) {
+  const [actionLoading, setActionLoading] = useState<"approve" | "deny" | null>(null);
+  const [denyDialogOpen, setDenyDialogOpen] = useState(false);
+  const [denyNotes, setDenyNotes] = useState("");
+  const status = statusConfig[acc.status] || statusConfig.pending;
+
+  const handleApprove = async () => {
+    setActionLoading("approve");
+    try {
+      await onApproveDeny("approved");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleDeny = async () => {
+    setActionLoading("deny");
+    try {
+      await onApproveDeny("denied", denyNotes || undefined);
+      setDenyDialogOpen(false);
+      setDenyNotes("");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  return (
+    <>
+      <tr className="border-b border-border last:border-0 hover:bg-muted/50">
+        <td className="py-3 px-2">
+          {acc.student ? (
+            <div>
+              <p className="font-medium">{acc.student.firstName} {acc.student.lastName}</p>
+              <p className="text-xs text-muted-foreground">{acc.student.email}</p>
+            </div>
+          ) : (
+            <span className="text-muted-foreground">Unknown</span>
+          )}
+        </td>
+        <td className="py-3 px-2">
+          <span className="text-muted-foreground capitalize">{acc.accommodationType.replace("_", " ")}</span>
+        </td>
+        <td className="py-3 px-2">
+          {acc.timeExtensionMinutes > 0 ? (
+            <div className="flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="font-medium">{acc.timeExtensionMinutes} min</span>
+            </div>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+        </td>
+        <td className="py-3 px-2">
+          <Badge variant={status.variant}>{status.label}</Badge>
+        </td>
+        <td className="py-3 px-2">
+          {acc.notes ? (
+            <p className="text-xs text-muted-foreground max-w-xs truncate" title={acc.notes}>
+              {acc.notes}
+            </p>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+        </td>
+        <td className="py-3 px-2">
+          <span className="text-xs text-muted-foreground">
+            {new Date(acc.createdAt).toLocaleDateString()}
+          </span>
+        </td>
+        <td className="py-3 px-2">
+          {acc.status === "pending" ? (
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-success border-success/30 hover:bg-success/10"
+                disabled={!!actionLoading}
+                onClick={handleApprove}
+              >
+                {actionLoading === "approve" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                <span className="ml-1">Approve</span>
+              </Button>
+              <Dialog open={denyDialogOpen} onOpenChange={setDenyDialogOpen}>
+                <DialogTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                    disabled={!!actionLoading}
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    <span className="ml-1">Deny</span>
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Deny accommodation request</DialogTitle>
+                    <DialogDescription>Optionally add a note for the student.</DialogDescription>
+                  </DialogHeader>
+                  <div className="py-2">
+                    <Label>Notes (optional)</Label>
+                    <Textarea
+                      placeholder="Reason for denial..."
+                      value={denyNotes}
+                      onChange={(e) => setDenyNotes(e.target.value)}
+                      rows={3}
+                      className="mt-2"
+                    />
+                  </div>
+                  <DialogFooter>
+                    <Button variant="outline" onClick={() => setDenyDialogOpen(false)}>Cancel</Button>
+                    <Button variant="destructive" onClick={handleDeny} disabled={actionLoading === "deny"}>
+                      {actionLoading === "deny" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Deny request
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          )}
+        </td>
+      </tr>
+    </>
+  );
+}
+
 const InstructorAccommodations = () => {
   const accessToken = useAppSelector((s) => s.auth.accessToken);
   const [exams, setExams] = useState<ApiExam[]>([]);
@@ -277,54 +413,35 @@ const InstructorAccommodations = () => {
                             <th className="text-left py-3 px-2 font-medium">Status</th>
                             <th className="text-left py-3 px-2 font-medium">Notes</th>
                             <th className="text-left py-3 px-2 font-medium">Requested</th>
+                            <th className="text-left py-3 px-2 font-medium">Actions</th>
                           </tr>
                         </thead>
                         <tbody>
                           {filteredAccommodations.map((acc) => {
                             const status = statusConfig[acc.status] || statusConfig.pending;
                             return (
-                              <tr key={acc.id} className="border-b border-border last:border-0 hover:bg-muted/50">
-                                <td className="py-3 px-2">
-                                  {acc.student ? (
-                                    <div>
-                                      <p className="font-medium">{acc.student.firstName} {acc.student.lastName}</p>
-                                      <p className="text-xs text-muted-foreground">{acc.student.email}</p>
-                                    </div>
-                                  ) : (
-                                    <span className="text-muted-foreground">Unknown</span>
-                                  )}
-                                </td>
-                                <td className="py-3 px-2">
-                                  <span className="text-muted-foreground capitalize">{acc.accommodationType.replace("_", " ")}</span>
-                                </td>
-                                <td className="py-3 px-2">
-                                  {acc.timeExtensionMinutes > 0 ? (
-                                    <div className="flex items-center gap-1">
-                                      <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                                      <span className="font-medium">{acc.timeExtensionMinutes} min</span>
-                                    </div>
-                                  ) : (
-                                    <span className="text-muted-foreground">—</span>
-                                  )}
-                                </td>
-                                <td className="py-3 px-2">
-                                  <Badge variant={status.variant}>{status.label}</Badge>
-                                </td>
-                                <td className="py-3 px-2">
-                                  {acc.notes ? (
-                                    <p className="text-xs text-muted-foreground max-w-xs truncate" title={acc.notes}>
-                                      {acc.notes}
-                                    </p>
-                                  ) : (
-                                    <span className="text-muted-foreground">—</span>
-                                  )}
-                                </td>
-                                <td className="py-3 px-2">
-                                  <span className="text-xs text-muted-foreground">
-                                    {new Date(acc.createdAt).toLocaleDateString()}
-                                  </span>
-                                </td>
-                              </tr>
+                              <AccommodationRow
+                                key={acc.id}
+                                acc={acc}
+                                statusConfig={statusConfig}
+                                onApproveDeny={async (newStatus: "approved" | "denied", notes?: string) => {
+                                  if (!accessToken) return;
+                                  try {
+                                    await api.updateAccommodation(accessToken, acc.id, { status: newStatus, notes });
+                                    toast({
+                                      title: newStatus === "approved" ? "Request approved" : "Request denied",
+                                      description: notes || undefined,
+                                    });
+                                    loadAccommodations();
+                                  } catch (e) {
+                                    toast({
+                                      title: "Update failed",
+                                      description: e instanceof Error ? e.message : "Unknown error",
+                                      variant: "destructive",
+                                    });
+                                  }
+                                }}
+                              />
                             );
                           })}
                         </tbody>

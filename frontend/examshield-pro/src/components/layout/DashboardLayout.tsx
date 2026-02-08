@@ -18,6 +18,7 @@ const navItems: Record<UserRole, NavItem[]> = {
   student: [
     { label: "Dashboard", icon: LayoutDashboard, path: "/student/dashboard" },
     { label: "My Exams", icon: FileText, path: "/student/exams" },
+    { label: "My Accommodations", icon: Clock, path: "/student/accommodations" },
     { label: "Results", icon: BarChart3, path: "/student/results" },
     { label: "Settings", icon: Settings, path: "/settings" },
   ],

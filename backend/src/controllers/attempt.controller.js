@@ -169,8 +169,13 @@ export const startAttempt = asyncHandler(async (req, res) => {
     ...meta,
   });
 
+  const withExam = await prisma.examAttempt.findUnique({
+    where: { id: attempt.id },
+    include: { exam: { select: { id: true, title: true, durationMinutes: true, startTime: true, endTime: true } } },
+  });
+
   res.status(201).json(
-    new ApiResponse(201, attempt, "Exam attempt started successfully")
+    new ApiResponse(201, withExam ?? attempt, "Exam attempt started successfully")
   );
 });
 

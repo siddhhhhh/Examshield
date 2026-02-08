@@ -61,15 +61,19 @@ function mapAttemptQuestionsToQuestions(
 
 function attemptToExam(attempt: attemptsApi.ApiAttempt): Exam {
   const exam = attempt.exam;
+  const baseMinutes = attempt.allocatedDurationMinutes ?? (exam && "durationMinutes" in exam ? exam.durationMinutes : 60);
+  const extensionMinutes = attempt.timeExtensionsMinutes ?? 0;
+  const totalDurationMinutes = baseMinutes + extensionMinutes;
   return {
     id: attempt.examId,
     title: exam?.title ?? "Exam",
     description: "",
-    duration: exam?.durationMinutes ?? 60,
+    duration: totalDurationMinutes,
     totalQuestions: 0,
     status: "in-progress",
     date: attempt.serverStartTime,
     instructorId: "",
+    courseCode: "",
     startTime: exam?.startTime,
     endTime: exam?.endTime,
   };
@@ -225,10 +229,22 @@ const TakeExam = () => {
         if (!cancelled) setApiInitError(e instanceof Error ? e.message : "Failed to check exam status");
       }
       if (cancelled) return;
-      
+
       const exam = allExams.find((e) => e.id === id);
-      if (exam) setPreStartExam(exam);
-      else setApiInitError("Exam not found. Start from your dashboard.");
+      if (!exam) {
+        setApiInitError("Exam not found. Start from your dashboard.");
+        return;
+      }
+      try {
+        const accommodations = await attemptsApi.listMyAccommodations(accessToken);
+        const approved = accommodations.find(
+          (a) => a.examId === id && a.status === "approved" && (a.timeExtensionMinutes ?? 0) > 0
+        );
+        const totalMinutes = exam.duration + (approved?.timeExtensionMinutes ?? 0);
+        setPreStartExam({ ...exam, duration: totalMinutes });
+      } catch {
+        setPreStartExam(exam);
+      }
     })();
     return () => { cancelled = true; };
   }, [id, examStatus, accessToken, dispatch, allExams]);

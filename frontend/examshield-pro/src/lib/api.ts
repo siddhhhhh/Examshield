@@ -661,13 +661,39 @@ export interface AccommodationRequest {
   createdAt: string;
   updatedAt: string;
   student?: { id: string; firstName: string; lastName: string; email: string };
-  exam?: { id: string; title: string };
+  exam?: { id: string; title: string; startTime?: string; endTime?: string };
 }
 
+/** Student: list my accommodation requests (GET /api/v1/accommodations) */
+export async function listMyAccommodations(accessToken: string): Promise<AccommodationRequest[]> {
+  const list = await apiGet<AccommodationRequest[]>("/accommodations", accessToken);
+  return Array.isArray(list) ? list : [];
+}
+
+/** Student: request accommodation for an exam (POST /api/v1/exams/:examId/accommodations) */
+export async function requestAccommodation(
+  accessToken: string,
+  examId: string,
+  payload: { accommodationType?: string; timeExtensionMinutes?: number; specialRequirements?: Record<string, unknown> }
+): Promise<AccommodationRequest> {
+  return apiPost<AccommodationRequest>(`/exams/${examId}/accommodations`, accessToken, payload);
+}
+
+/** Instructor: list accommodations for an exam (GET /api/v1/exams/:examId/accommodations) */
 export async function listExamAccommodations(accessToken: string, examId: string): Promise<AccommodationRequest[]> {
   return apiGet<AccommodationRequest[]>(`/exams/${examId}/accommodations`, accessToken);
 }
 
+/** Instructor: approve or deny a request (PATCH /api/v1/accommodations/:id) */
+export async function updateAccommodation(
+  accessToken: string,
+  id: string,
+  payload: { status: "approved" | "denied"; notes?: string }
+): Promise<AccommodationRequest> {
+  return apiPatch<AccommodationRequest>(`/accommodations/${id}`, accessToken, payload);
+}
+
+/** Instructor: directly assign time extension (POST /api/v1/exams/:examId/accommodations/assign) */
 export async function assignTimeExtension(
   accessToken: string,
   examId: string,

@@ -14,6 +14,7 @@ const Settings = lazy(() => import("./pages/Settings"));
 const StudentDashboard = lazy(() => import("./pages/student/Dashboard"));
 const StudentExams = lazy(() => import("./pages/student/Exams"));
 const StudentResults = lazy(() => import("./pages/student/Results"));
+const StudentAccommodations = lazy(() => import("./pages/student/Accommodations"));
 const InstructorDashboard = lazy(() => import("./pages/instructor/Dashboard"));
 const InstructorExams = lazy(() => import("./pages/instructor/Exams"));
 const ExamBuilder = lazy(() => import("./pages/instructor/ExamBuilder"));
@@ -74,6 +75,7 @@ const App = () => (
             <Route path="/student/dashboard" element={<ProtectedRoute allowedRoles={["student"]}><StudentDashboard /></ProtectedRoute>} />
             <Route path="/student/exams" element={<ProtectedRoute allowedRoles={["student"]}><StudentExams /></ProtectedRoute>} />
             <Route path="/student/results" element={<ProtectedRoute allowedRoles={["student"]}><StudentResults /></ProtectedRoute>} />
+            <Route path="/student/accommodations" element={<ProtectedRoute allowedRoles={["student"]}><StudentAccommodations /></ProtectedRoute>} />
 
             {/* Instructor routes */}
             <Route path="/instructor/dashboard" element={<ProtectedRoute allowedRoles={["instructor"]}><InstructorDashboard /></ProtectedRoute>} />
@@ -95,7 +97,7 @@ const App = () => (
             <Route path="/admin/offline-demo" element={<ProtectedRoute allowedRoles={["admin"]}><OfflineDemo /></ProtectedRoute>} />
             <Route path="/instructor/email-students" element={<ProtectedRoute allowedRoles={["instructor", "admin"]}><EmailStudents /></ProtectedRoute>} />
             <Route path="/instructor/analytics" element={<ProtectedRoute allowedRoles={["instructor"]}><InstructorAnalytics /></ProtectedRoute>} />
-            <Route path="/instructor/accommodations" element={<ProtectedRoute allowedRoles={["instructor"]}><InstructorAccommodations /></ProtectedRoute>} />
+            <Route path="/instructor/accommodations" element={<ProtectedRoute allowedRoles={["instructor", "admin"]}><InstructorAccommodations /></ProtectedRoute>} />
 
             {/* ID Verification route - must complete before exam */}
             <Route path="/exam/:id/verify-id" element={<ProtectedRoute><IDVerification /></ProtectedRoute>} />
