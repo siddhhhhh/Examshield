@@ -360,6 +360,17 @@ export const saveCheckpoint = asyncHandler(async (req, res) => {
   res.json(new ApiResponse(200, { lastCheckpointTime: now }, "Checkpoint saved"));
 });
 
+/** Deterministic shuffle: sort by hash(seed + itemId). Returns new array. */
+function seededShuffle(items, seed) {
+  const seedHex = crypto.createHash("sha256").update(seed).digest("hex");
+  const withKey = items.map((item) => ({
+    item,
+    k: crypto.createHash("sha256").update(seedHex + item.id).digest("hex"),
+  }));
+  withKey.sort((a, b) => (a.k < b.k ? -1 : 1));
+  return withKey.map((x) => x.item);
+}
+
 /** Deterministic order: seed from attemptId + examId, then sort by hash(seed + questionId). */
 function deterministicQuestionOrder(attemptId, examId, examQuestions, randomizeOptions) {
   const seed = crypto.createHash("sha256").update(attemptId + examId).digest("hex");
@@ -389,7 +400,9 @@ function deterministicQuestionOrder(attemptId, examId, examQuestions, randomizeO
 }
 
 /**
- * GET QUESTIONS FOR ATTEMPT (deterministic, no correctAnswer)
+ * GET QUESTIONS FOR ATTEMPT (deterministic, no correctAnswer).
+ * When exam uses byDifficulty selection, questions are chosen from the bank per attempt
+ * with seed-based selection so difficulty distribution is constant but order/set vary by attempt.
  */
 export const getQuestionsForAttempt = asyncHandler(async (req, res) => {
   const attempt = req.attempt;
@@ -403,27 +416,68 @@ export const getQuestionsForAttempt = asyncHandler(async (req, res) => {
     return res.json(new ApiResponse(200, cached, "Questions (cached)"));
   }
 
-  const examQuestions = await prisma.examQuestion.findMany({
-    where: { examId: attempt.examId },
-    include: {
-      question: true,
-    },
-    orderBy: { orderIndex: "asc" },
-  });
-
   const exam = await prisma.exam.findUnique({
     where: { id: attempt.examId },
   });
+  if (!exam) throw new ApiError(404, "Exam not found");
   const randomizeQuestions = exam?.randomizeQuestions ?? true;
   const randomizeOptions = exam?.randomizeOptions ?? true;
 
-  const ordered = randomizeQuestions
-    ? deterministicQuestionOrder(attempt.id, attempt.examId, examQuestions, randomizeOptions)
-    : examQuestions.map((eq) => ({
-        question: eq.question,
-        orderIndex: eq.orderIndex,
-        pointsOverride: eq.pointsOverride,
-      }));
+  let ordered;
+
+  if (exam.settings?.questionSelection === "byDifficulty") {
+    const questionBankId = exam.settings.questionBankId;
+    const counts = exam.settings.difficultyCounts || {};
+    const wantEasy = Math.max(0, Number(counts.easy) || 0);
+    const wantMedium = Math.max(0, Number(counts.medium) || 0);
+    const wantHard = Math.max(0, Number(counts.hard) || 0);
+    if (!questionBankId) {
+      throw new ApiError(400, "Exam is configured for by-difficulty selection but no question bank is set");
+    }
+    const pool = await prisma.questions.findMany({
+      where: { questionBankId },
+      orderBy: { id: "asc" },
+    });
+    const seedBase = attempt.id + attempt.examId;
+    const dlToKey = (dl) => (dl == null || dl === 2 ? "medium" : dl <= 1 ? "easy" : "hard");
+    const byLevel = { easy: [], medium: [], hard: [] };
+    for (const q of pool) {
+      const key = dlToKey(q.difficultyLevel);
+      byLevel[key].push(q);
+    }
+    const selected = [
+      ...seededShuffle(byLevel.easy, seedBase + "easy").slice(0, wantEasy),
+      ...seededShuffle(byLevel.medium, seedBase + "medium").slice(0, wantMedium),
+      ...seededShuffle(byLevel.hard, seedBase + "hard").slice(0, wantHard),
+    ];
+    const examQuestionsLike = selected.map((q, i) => ({
+      id: `byDiff-${q.id}`,
+      questionId: q.id,
+      orderIndex: i,
+      pointsOverride: null,
+      question: q,
+    }));
+    ordered = randomizeQuestions
+      ? deterministicQuestionOrder(attempt.id, attempt.examId, examQuestionsLike, randomizeOptions)
+      : examQuestionsLike.map((eq) => ({
+          question: eq.question,
+          orderIndex: eq.orderIndex,
+          pointsOverride: eq.pointsOverride,
+        }));
+  } else {
+    const examQuestions = await prisma.examQuestion.findMany({
+      where: { examId: attempt.examId },
+      include: { question: true },
+      orderBy: { orderIndex: "asc" },
+    });
+    ordered = randomizeQuestions
+      ? deterministicQuestionOrder(attempt.id, attempt.examId, examQuestions, randomizeOptions)
+      : examQuestions.map((eq) => ({
+          question: eq.question,
+          orderIndex: eq.orderIndex,
+          pointsOverride: eq.pointsOverride,
+        }));
+  }
 
   const safe = ordered.map(({ question, ...rest }) => {
     const { correctAnswer, ...qSafe } = question;

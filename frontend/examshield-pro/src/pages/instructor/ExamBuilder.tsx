@@ -45,6 +45,9 @@ const ExamBuilder = () => {
     duration: 60,
     date: "",
     selectedQuestions: [] as string[],
+    questionSelectionMode: "manual" as "manual" | "byDifficulty",
+    difficultyCounts: { easy: 0, medium: 0, hard: 0 },
+    questionBankIdForPool: "",
     randomizeQuestions: true,
     randomizeOptions: true,
     allowReview: false,
@@ -95,6 +98,13 @@ const ExamBuilder = () => {
     if (currentStep === 2) void fetchQuestions();
   }, [currentStep, fetchQuestions]);
 
+  // When in by-difficulty mode with a bank selected, ensure we load that bank's questions for available counts
+  useEffect(() => {
+    if (currentStep === 2 && formData.questionSelectionMode === "byDifficulty" && formData.questionBankIdForPool && selectedBankId !== formData.questionBankIdForPool) {
+      setSelectedBankId(formData.questionBankIdForPool);
+    }
+  }, [currentStep, formData.questionSelectionMode, formData.questionBankIdForPool, selectedBankId]);
+
   const toggleQuestion = (id: string) => {
     setFormData((prev) => ({
       ...prev,
@@ -123,17 +133,58 @@ const ExamBuilder = () => {
     medium: allQuestions.filter((q) => formData.selectedQuestions.includes(q.id) && q.difficulty === "medium").length,
     hard: allQuestions.filter((q) => formData.selectedQuestions.includes(q.id) && q.difficulty === "hard").length,
   };
-  const totalSelected = formData.selectedQuestions.length;
+  const availableByDifficulty = {
+    easy: allQuestions.filter((q) => q.difficulty === "easy").length,
+    medium: allQuestions.filter((q) => q.difficulty === "medium").length,
+    hard: allQuestions.filter((q) => q.difficulty === "hard").length,
+  };
+  const totalSelected =
+    formData.questionSelectionMode === "byDifficulty"
+      ? formData.difficultyCounts.easy + formData.difficultyCounts.medium + formData.difficultyCounts.hard
+      : formData.selectedQuestions.length;
 
   const handlePublish = async () => {
     if (!accessToken) {
       toast({ title: "Sign in required", variant: "destructive" });
       return;
     }
+    const byDifficulty = formData.questionSelectionMode === "byDifficulty";
+    if (byDifficulty) {
+      if (!formData.questionBankIdForPool) {
+        toast({ title: "Select a question bank", description: "Required when choosing questions by difficulty.", variant: "destructive" });
+        return;
+      }
+      const total = formData.difficultyCounts.easy + formData.difficultyCounts.medium + formData.difficultyCounts.hard;
+      if (total <= 0) {
+        toast({ title: "Set question counts", description: "Enter at least one question per difficulty level.", variant: "destructive" });
+        return;
+      }
+      if (
+        formData.difficultyCounts.easy > availableByDifficulty.easy ||
+        formData.difficultyCounts.medium > availableByDifficulty.medium ||
+        formData.difficultyCounts.hard > availableByDifficulty.hard
+      ) {
+        toast({
+          title: "Not enough questions",
+          description: "Requested counts exceed available questions in the bank for one or more difficulty levels.",
+          variant: "destructive",
+        });
+        return;
+      }
+    } else if (formData.selectedQuestions.length === 0) {
+      toast({ title: "Select questions", description: "Select at least one question or use “By difficulty” mode.", variant: "destructive" });
+      return;
+    }
     const startTime = formData.date ? new Date(formData.date).toISOString() : new Date().toISOString();
     const endTime = new Date(new Date(startTime).getTime() + formData.duration * 60 * 1000).toISOString();
     setPublishing(true);
     try {
+      const settings: Record<string, unknown> = { courseCode: formData.courseCode || undefined };
+      if (byDifficulty) {
+        settings.questionSelection = "byDifficulty";
+        settings.questionBankId = formData.questionBankIdForPool;
+        settings.difficultyCounts = formData.difficultyCounts;
+      }
       const created = await api.createExam(accessToken, {
         title: formData.title || "Untitled Exam",
         description: formData.description || undefined,
@@ -143,15 +194,20 @@ const ExamBuilder = () => {
         gracePeriodMinutes: formData.gracePeriod,
         randomizeQuestions: formData.randomizeQuestions,
         randomizeOptions: formData.randomizeOptions,
-        settings: { courseCode: formData.courseCode || undefined },
+        settings,
       });
-      if (formData.selectedQuestions.length > 0) {
+      if (byDifficulty) {
+        await api.updateExam(accessToken, created.id, { isPublished: true });
+        toast({
+          title: "Exam created and published",
+          description: `"${created.title}" with ${totalSelected} question${totalSelected !== 1 ? "s" : ""} (by difficulty) has been created and published. Students get the same difficulty mix in a different order.`,
+        });
+      } else if (formData.selectedQuestions.length > 0) {
         await api.attachExamQuestions(
           accessToken,
           created.id,
           formData.selectedQuestions.map((questionId, i) => ({ questionId, orderIndex: i }))
         );
-        // Auto-publish exam after questions are attached
         await api.updateExam(accessToken, created.id, { isPublished: true });
         toast({
           title: "Exam created and published",
@@ -267,7 +323,118 @@ const ExamBuilder = () => {
 
             {currentStep === 2 && (
               <div className="space-y-4">
-                {accessToken && (
+                <Card className="card-premium border-0">
+                  <CardHeader><CardTitle className="text-lg">How to choose questions</CardTitle></CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="flex gap-4">
+                      <button
+                        type="button"
+                        onClick={() => setFormData((p) => ({ ...p, questionSelectionMode: "byDifficulty" }))}
+                        className={`flex-1 p-4 rounded-xl border text-left transition-all ${
+                          formData.questionSelectionMode === "byDifficulty"
+                            ? "border-primary bg-primary/5 shadow-sm"
+                            : "border-border bg-card hover:bg-muted/50"
+                        }`}
+                      >
+                        <p className="font-medium text-foreground">By difficulty</p>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Set how many easy, medium, and hard questions each student gets. The system picks questions from the bank and varies order per attempt; difficulty mix stays the same.
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((p) => ({ ...p, questionSelectionMode: "manual" }))}
+                        className={`flex-1 p-4 rounded-xl border text-left transition-all ${
+                          formData.questionSelectionMode === "manual"
+                            ? "border-primary bg-primary/5 shadow-sm"
+                            : "border-border bg-card hover:bg-muted/50"
+                        }`}
+                      >
+                        <p className="font-medium text-foreground">Pick specific questions</p>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Choose exactly which questions appear on the exam. Order can still be randomized per student.
+                        </p>
+                      </button>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {formData.questionSelectionMode === "byDifficulty" && (
+                  <Card className="card-premium border-0">
+                    <CardHeader><CardTitle className="text-lg">Question pool by difficulty</CardTitle></CardHeader>
+                    <CardContent className="space-y-4">
+                      <div>
+                        <Label className="text-sm font-medium">Question bank (pool)</Label>
+                        <select
+                          value={formData.questionBankIdForPool}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setFormData((p) => ({ ...p, questionBankIdForPool: id }));
+                            setSelectedBankId(id);
+                          }}
+                          className="mt-2 w-full max-w-md h-10 px-3 bg-background border border-input rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="">Select a bank</option>
+                          {questionBanks.map((b) => (
+                            <option key={b.id} value={b.id}>{b.name}</option>
+                          ))}
+                        </select>
+                        <p className="text-xs text-muted-foreground mt-1">Questions will be drawn from this bank. Each student gets the same difficulty mix in a different order.</p>
+                      </div>
+                      {formData.questionBankIdForPool && (
+                        <div className="grid grid-cols-3 gap-4">
+                          <div>
+                            <Label className="text-sm flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-success" /> Easy</Label>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={availableByDifficulty.easy}
+                              value={formData.difficultyCounts.easy}
+                              onChange={(e) => setFormData((p) => ({
+                                ...p,
+                                difficultyCounts: { ...p.difficultyCounts, easy: Math.max(0, parseInt(e.target.value, 10) || 0) },
+                              }))}
+                              className="mt-1.5"
+                            />
+                            <p className="text-xs text-muted-foreground mt-0.5">Available: {availableByDifficulty.easy}</p>
+                          </div>
+                          <div>
+                            <Label className="text-sm flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-accent" /> Medium</Label>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={availableByDifficulty.medium}
+                              value={formData.difficultyCounts.medium}
+                              onChange={(e) => setFormData((p) => ({
+                                ...p,
+                                difficultyCounts: { ...p.difficultyCounts, medium: Math.max(0, parseInt(e.target.value, 10) || 0) },
+                              }))}
+                              className="mt-1.5"
+                            />
+                            <p className="text-xs text-muted-foreground mt-0.5">Available: {availableByDifficulty.medium}</p>
+                          </div>
+                          <div>
+                            <Label className="text-sm flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-destructive" /> Hard</Label>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={availableByDifficulty.hard}
+                              value={formData.difficultyCounts.hard}
+                              onChange={(e) => setFormData((p) => ({
+                                ...p,
+                                difficultyCounts: { ...p.difficultyCounts, hard: Math.max(0, parseInt(e.target.value, 10) || 0) },
+                              }))}
+                              className="mt-1.5"
+                            />
+                            <p className="text-xs text-muted-foreground mt-0.5">Available: {availableByDifficulty.hard}</p>
+                          </div>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+
+                {formData.questionSelectionMode === "manual" && accessToken && (
                   <Card className="card-premium border-0">
                     <CardContent className="p-4">
                       <Label className="text-sm font-medium">Question bank</Label>
@@ -284,83 +451,88 @@ const ExamBuilder = () => {
                     </CardContent>
                   </Card>
                 )}
+
                 <Card className="card-premium border-0">
                   <CardContent className="p-4">
                     <div className="flex items-center justify-between mb-3">
-                      <span className="text-sm font-medium text-foreground">{totalSelected} questions selected</span>
-                      <span className="text-xs text-muted-foreground">
-                        {allQuestions.reduce((sum, q) => formData.selectedQuestions.includes(q.id) ? sum + q.points : sum, 0)} total points
-                      </span>
+                      <span className="text-sm font-medium text-foreground">{totalSelected} questions {formData.questionSelectionMode === "byDifficulty" ? "(by difficulty)" : "selected"}</span>
+                      {formData.questionSelectionMode === "manual" && (
+                        <span className="text-xs text-muted-foreground">
+                          {allQuestions.reduce((sum, q) => formData.selectedQuestions.includes(q.id) ? sum + q.points : sum, 0)} total points
+                        </span>
+                      )}
                     </div>
                     <div className="flex h-3 rounded-full overflow-hidden bg-muted">
                       {totalSelected > 0 && (
                         <>
-                          <div className="bg-success transition-all" style={{ width: `${(difficultyCount.easy / totalSelected) * 100}%` }} />
-                          <div className="bg-accent transition-all" style={{ width: `${(difficultyCount.medium / totalSelected) * 100}%` }} />
-                          <div className="bg-destructive transition-all" style={{ width: `${(difficultyCount.hard / totalSelected) * 100}%` }} />
+                          <div className="bg-success transition-all" style={{ width: `${((formData.questionSelectionMode === "byDifficulty" ? formData.difficultyCounts.easy : difficultyCount.easy) / totalSelected) * 100}%` }} />
+                          <div className="bg-accent transition-all" style={{ width: `${((formData.questionSelectionMode === "byDifficulty" ? formData.difficultyCounts.medium : difficultyCount.medium) / totalSelected) * 100}%` }} />
+                          <div className="bg-destructive transition-all" style={{ width: `${((formData.questionSelectionMode === "byDifficulty" ? formData.difficultyCounts.hard : difficultyCount.hard) / totalSelected) * 100}%` }} />
                         </>
                       )}
                     </div>
                     <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
-                      <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-success" /> Easy: {difficultyCount.easy}</span>
-                      <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-accent" /> Medium: {difficultyCount.medium}</span>
-                      <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-destructive" /> Hard: {difficultyCount.hard}</span>
+                      <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-success" /> Easy: {formData.questionSelectionMode === "byDifficulty" ? formData.difficultyCounts.easy : difficultyCount.easy}</span>
+                      <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-accent" /> Medium: {formData.questionSelectionMode === "byDifficulty" ? formData.difficultyCounts.medium : difficultyCount.medium}</span>
+                      <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-destructive" /> Hard: {formData.questionSelectionMode === "byDifficulty" ? formData.difficultyCounts.hard : difficultyCount.hard}</span>
                     </div>
                   </CardContent>
                 </Card>
 
-                <Card className="card-premium border-0">
-                  <CardHeader><CardTitle className="text-lg">Available Questions</CardTitle></CardHeader>
-                  <CardContent className="space-y-2">
-                    {questionsLoading ? (
-                      <div className="flex items-center justify-center py-8">
-                        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                      </div>
-                    ) : (
-                      <>
-                        {allQuestions.map((q, i) => {
-                          const isSelected = formData.selectedQuestions.includes(q.id);
-                          return (
-                            <motion.button
-                              key={q.id}
-                              type="button"
-                              initial={{ opacity: 0, y: 10 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{ delay: i * 0.03 }}
-                              onClick={() => toggleQuestion(q.id)}
-                              className={`w-full text-left p-4 rounded-xl border transition-all ${
-                                isSelected ? "border-primary bg-primary/5 shadow-sm" : "border-border bg-card hover:bg-muted/50"
-                              }`}
-                            >
-                              <div className="flex items-start gap-3">
-                                <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center mt-0.5 shrink-0 transition-all ${
-                                  isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
-                                }`}>
-                                  {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-sm text-foreground line-clamp-2">{q.text}</p>
-                                  <div className="flex items-center gap-2 mt-2">
-                                    <Badge variant="outline" className={`text-xs ${difficultyColor[q.difficulty]}`}>{q.difficulty}</Badge>
-                                    <Badge variant="outline" className="text-xs">{q.type.replace("_", " ").toUpperCase()}</Badge>
-                                    <span className="text-xs text-muted-foreground">{q.points} pts</span>
+                {formData.questionSelectionMode === "manual" && (
+                  <Card className="card-premium border-0">
+                    <CardHeader><CardTitle className="text-lg">Available Questions</CardTitle></CardHeader>
+                    <CardContent className="space-y-2">
+                      {questionsLoading ? (
+                        <div className="flex items-center justify-center py-8">
+                          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+                        </div>
+                      ) : (
+                        <>
+                          {allQuestions.map((q, i) => {
+                            const isSelected = formData.selectedQuestions.includes(q.id);
+                            return (
+                              <motion.button
+                                key={q.id}
+                                type="button"
+                                initial={{ opacity: 0, y: 10 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ delay: i * 0.03 }}
+                                onClick={() => toggleQuestion(q.id)}
+                                className={`w-full text-left p-4 rounded-xl border transition-all ${
+                                  isSelected ? "border-primary bg-primary/5 shadow-sm" : "border-border bg-card hover:bg-muted/50"
+                                }`}
+                              >
+                                <div className="flex items-start gap-3">
+                                  <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center mt-0.5 shrink-0 transition-all ${
+                                    isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
+                                  }`}>
+                                    {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm text-foreground line-clamp-2">{q.text}</p>
+                                    <div className="flex items-center gap-2 mt-2">
+                                      <Badge variant="outline" className={`text-xs ${difficultyColor[q.difficulty]}`}>{q.difficulty}</Badge>
+                                      <Badge variant="outline" className="text-xs">{q.type.replace("_", " ").toUpperCase()}</Badge>
+                                      <span className="text-xs text-muted-foreground">{q.points} pts</span>
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            </motion.button>
-                          );
-                        })}
-                        {allQuestions.length === 0 && (
-                          <p className="text-sm text-muted-foreground text-center py-8">
-                            {accessToken
-                              ? "No questions in this bank. Create a question bank and add questions first, or choose another bank."
-                              : "No questions in the bank. Add some first."}
-                          </p>
-                        )}
-                      </>
-                    )}
-                  </CardContent>
-                </Card>
+                              </motion.button>
+                            );
+                          })}
+                          {allQuestions.length === 0 && (
+                            <p className="text-sm text-muted-foreground text-center py-8">
+                              {accessToken
+                                ? "No questions in this bank. Create a question bank and add questions first, or choose another bank."
+                                : "No questions in the bank. Add some first."}
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
               </div>
             )}
 
@@ -435,7 +607,11 @@ const ExamBuilder = () => {
                       </div>
                       <div className="p-4 rounded-xl bg-muted/50">
                         <p className="text-xs text-muted-foreground flex items-center gap-1"><BookOpen className="h-3 w-3" /> Questions</p>
-                        <p className="font-medium text-foreground mt-1">{formData.selectedQuestions.length} selected</p>
+                        <p className="font-medium text-foreground mt-1">
+                          {formData.questionSelectionMode === "byDifficulty"
+                            ? `${totalSelected} (by difficulty: ${formData.difficultyCounts.easy} easy, ${formData.difficultyCounts.medium} medium, ${formData.difficultyCounts.hard} hard)`
+                            : `${formData.selectedQuestions.length} selected`}
+                        </p>
                       </div>
                     </div>
                     {formData.description && (
@@ -454,9 +630,18 @@ const ExamBuilder = () => {
                       </div>
                     </div>
                     <div className="p-4 rounded-xl bg-muted/50">
-                      <p className="text-xs text-muted-foreground mb-3">Selected Questions</p>
+                      <p className="text-xs text-muted-foreground mb-3">
+                        {formData.questionSelectionMode === "byDifficulty" ? "Question selection" : "Selected Questions"}
+                      </p>
                       <div className="space-y-2">
-                        {formData.selectedQuestions.length === 0 ? (
+                        {formData.questionSelectionMode === "byDifficulty" ? (
+                          <div className="text-sm text-foreground space-y-1">
+                            <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-success" /> Easy: {formData.difficultyCounts.easy}</div>
+                            <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-accent" /> Medium: {formData.difficultyCounts.medium}</div>
+                            <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-destructive" /> Hard: {formData.difficultyCounts.hard}</div>
+                            <p className="text-muted-foreground text-xs mt-2">From bank: {questionBanks.find((b) => b.id === formData.questionBankIdForPool)?.name ?? "—"}. Each student gets the same mix in a different order.</p>
+                          </div>
+                        ) : formData.selectedQuestions.length === 0 ? (
                           <p className="text-sm text-muted-foreground italic">No questions selected</p>
                         ) : (
                           allQuestions

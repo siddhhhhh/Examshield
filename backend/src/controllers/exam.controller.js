@@ -53,12 +53,20 @@ export const listExams = asyncHandler(async (req, res) => {
     });
     const available = availableRows
       .filter((e) => (e._count?.attempts ?? 0) < (e.maxAttempts ?? 1))
-      .map(({ _count, attempts, ...e }) => ({
-        ...e,
-        questionCount: _count?.questions ?? 0,
-        inProgressAttemptId: attempts?.[0]?.id ?? null,
-        listType: 'available',
-      }));
+      .map(({ _count, attempts, ...e }) => {
+        const byDiff = e.settings?.questionSelection === 'byDifficulty' && e.settings?.difficultyCounts;
+        const qCount = byDiff
+          ? (Number(e.settings.difficultyCounts.easy) || 0) +
+            (Number(e.settings.difficultyCounts.medium) || 0) +
+            (Number(e.settings.difficultyCounts.hard) || 0)
+          : (_count?.questions ?? 0);
+        return {
+          ...e,
+          questionCount: qCount,
+          inProgressAttemptId: attempts?.[0]?.id ?? null,
+          listType: 'available',
+        };
+      });
 
     // Upcoming: published, startTime > now
     const upcomingRows = await prisma.exam.findMany({
@@ -78,12 +86,20 @@ export const listExams = asyncHandler(async (req, res) => {
         },
       },
     });
-    const upcoming = upcomingRows.map(({ attempts, _count, ...rest }) => ({
-      ...rest,
-      questionCount: _count?.questions ?? 0,
-      completedAttempts: attempts?.length ?? 0,
-      listType: 'upcoming',
-    }));
+    const upcoming = upcomingRows.map(({ attempts, _count, ...rest }) => {
+      const byDiff = rest.settings?.questionSelection === 'byDifficulty' && rest.settings?.difficultyCounts;
+      const qCount = byDiff
+        ? (Number(rest.settings.difficultyCounts.easy) || 0) +
+          (Number(rest.settings.difficultyCounts.medium) || 0) +
+          (Number(rest.settings.difficultyCounts.hard) || 0)
+        : (_count?.questions ?? 0);
+      return {
+        ...rest,
+        questionCount: qCount,
+        completedAttempts: attempts?.length ?? 0,
+        listType: 'upcoming',
+      };
+    });
 
     // Ended: published, endTime < now (so students see them in "All Exams")
     const endedRows = await prisma.exam.findMany({
@@ -102,12 +118,20 @@ export const listExams = asyncHandler(async (req, res) => {
         },
       },
     });
-    const ended = endedRows.map(({ attempts, _count, ...rest }) => ({
-      ...rest,
-      questionCount: _count?.questions ?? 0,
-      completedAttempts: attempts?.length ?? 0,
-      listType: 'ended',
-    }));
+    const ended = endedRows.map(({ attempts, _count, ...rest }) => {
+      const byDiff = rest.settings?.questionSelection === 'byDifficulty' && rest.settings?.difficultyCounts;
+      const qCount = byDiff
+        ? (Number(rest.settings.difficultyCounts.easy) || 0) +
+          (Number(rest.settings.difficultyCounts.medium) || 0) +
+          (Number(rest.settings.difficultyCounts.hard) || 0)
+        : (_count?.questions ?? 0);
+      return {
+        ...rest,
+        questionCount: qCount,
+        completedAttempts: attempts?.length ?? 0,
+        listType: 'ended',
+      };
+    });
 
     const data = [...available, ...upcoming, ...ended];
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -218,8 +242,17 @@ export const updateExam = asyncHandler(async (req, res) => {
   if (settings !== undefined) data.settings = settings;
   if (typeof isPublished === 'boolean') {
     if (isPublished) {
-      const count = await prisma.examQuestion.count({ where: { examId: id } });
-      if (count === 0) throw new ApiError(400, 'Cannot publish exam with no questions');
+      const settings = data.settings ?? exam.settings ?? {};
+      const byDifficulty = settings.questionSelection === 'byDifficulty' && settings.difficultyCounts;
+      const totalByDifficulty = byDifficulty
+        ? (Number(settings.difficultyCounts.easy) || 0) +
+          (Number(settings.difficultyCounts.medium) || 0) +
+          (Number(settings.difficultyCounts.hard) || 0)
+        : 0;
+      if (!byDifficulty || totalByDifficulty <= 0) {
+        const count = await prisma.examQuestion.count({ where: { examId: id } });
+        if (count === 0) throw new ApiError(400, 'Cannot publish exam with no questions');
+      }
     }
     data.isPublished = isPublished;
   }
@@ -314,6 +347,9 @@ export const listExamQuestions = asyncHandler(async (req, res) => {
   const canAccess = canAccessExam(exam, req.user.id, req.user.role);
   if (!canAccess && req.user.role !== 'student') {
     throw new ApiError(403, 'Forbidden');
+  }
+  if (exam.settings?.questionSelection === 'byDifficulty') {
+    return res.status(200).json(new ApiResponse(200, [], 'Questions are selected by difficulty per attempt'));
   }
   const examQuestions = await prisma.examQuestion.findMany({
     where: { examId },
