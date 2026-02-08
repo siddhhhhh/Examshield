@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Progress } from "@/components/ui/progress";
 import {
   BarChart3, TrendingUp, Users, AlertTriangle, RefreshCw,
-  CheckCircle2, XCircle, Clock, Activity, Download, Loader2,
+  CheckCircle2, XCircle, Clock, Activity, Loader2, Target, Shield, Zap,
 } from "lucide-react";
 import { useAppSelector } from "@/hooks/useAppDispatch";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
@@ -118,32 +119,40 @@ const InstructorAnalytics = () => {
         animate="visible"
         className="space-y-6 max-w-7xl mx-auto"
       >
-        <motion.div variants={fadeInUp} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">Exam Analytics & Reporting</h1>
-            <p className="text-muted-foreground">Comprehensive insights into exam performance and system reliability</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Select value={selectedExamId} onValueChange={setSelectedExamId}>
-              <SelectTrigger className="w-64">
-                <SelectValue placeholder="Select an exam" />
-              </SelectTrigger>
-              <SelectContent>
-                {exams.map((exam) => (
-                  <SelectItem key={exam.id} value={exam.id}>
-                    {exam.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={loadAnalytics}
-              disabled={loading || !selectedExamId}
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </Button>
+        <motion.div variants={fadeInUp} className="rounded-2xl bg-gradient-to-br from-primary/10 via-background to-secondary/5 border border-border/50 p-6 shadow-sm">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-xl bg-primary/10 flex items-center justify-center">
+                <BarChart3 className="h-7 w-7 text-primary" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold text-foreground tracking-tight">Exam Analytics & Reporting</h1>
+                <p className="text-muted-foreground text-sm mt-0.5">Insights into performance, reliability, and student outcomes</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <Select value={selectedExamId} onValueChange={setSelectedExamId}>
+                <SelectTrigger className="w-full sm:w-72 h-10 bg-background/80">
+                  <SelectValue placeholder="Select an exam" />
+                </SelectTrigger>
+                <SelectContent>
+                  {exams.map((exam) => (
+                    <SelectItem key={exam.id} value={exam.id}>
+                      {exam.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-10 w-10 shrink-0"
+                onClick={loadAnalytics}
+                disabled={loading || !selectedExamId}
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
           </div>
         </motion.div>
 
@@ -166,34 +175,57 @@ const InstructorAnalytics = () => {
             {/* Overview Stats */}
             <motion.div variants={fadeInUp} className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[
-                { label: "Total Attempts", value: analytics.overview.totalAttempts, icon: Users, color: "text-primary" },
-                { label: "Completed", value: analytics.overview.completedAttempts, icon: CheckCircle2, color: "text-success" },
-                { label: "In Progress", value: analytics.overview.inProgressAttempts, icon: Clock, color: "text-accent" },
-                { label: "Completion Rate", value: `${analytics.overview.completionRate.toFixed(1)}%`, icon: TrendingUp, color: "text-secondary" },
+                { label: "Total Attempts", value: analytics.overview.totalAttempts, icon: Users, color: "text-primary", bg: "bg-primary/10" },
+                { label: "Completed", value: analytics.overview.completedAttempts, icon: CheckCircle2, color: "text-success", bg: "bg-success/10" },
+                { label: "In Progress", value: analytics.overview.inProgressAttempts, icon: Clock, color: "text-accent", bg: "bg-accent/10" },
+                { label: "Completion Rate", value: `${analytics.overview.completionRate.toFixed(1)}%`, icon: TrendingUp, color: "text-secondary", bg: "bg-secondary/10" },
               ].map((stat, i) => (
-                <Card key={i} className="card-premium border-0">
-                  <CardContent className="p-5">
-                    <stat.icon className={`h-5 w-5 ${stat.color} mb-2`} />
-                    <div className="text-2xl font-bold text-foreground">{stat.value}</div>
-                    <p className="text-xs text-muted-foreground mt-1">{stat.label}</p>
+                <Card key={i} className="card-premium border-0 overflow-hidden hover:shadow-md transition-shadow">
+                  <CardContent className="p-0">
+                    <div className={`p-4 ${stat.bg}`}>
+                      <stat.icon className={`h-6 w-6 ${stat.color} mb-2`} />
+                      <div className="text-2xl font-bold text-foreground tabular-nums">{stat.value}</div>
+                      <p className="text-xs text-muted-foreground mt-1 font-medium">{stat.label}</p>
+                    </div>
                   </CardContent>
                 </Card>
               ))}
             </motion.div>
 
+            {/* Completion rate bar */}
+            <motion.div variants={fadeInUp} className="flex flex-col gap-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground font-medium">Overall completion</span>
+                <span className="font-semibold text-foreground">{analytics.overview.completionRate.toFixed(1)}%</span>
+              </div>
+              <Progress value={analytics.overview.completionRate} className="h-2" />
+            </motion.div>
+
             <Tabs defaultValue="scores" className="space-y-4">
-              <TabsList>
-                <TabsTrigger value="scores">Scores & Performance</TabsTrigger>
-                <TabsTrigger value="reliability">System Reliability</TabsTrigger>
-                <TabsTrigger value="students">Student Performance</TabsTrigger>
-                <TabsTrigger value="summary">Exam Summary</TabsTrigger>
+              <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto gap-1 p-1 bg-muted/50">
+                <TabsTrigger value="scores" className="gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm">
+                  <Target className="h-4 w-4 hidden sm:inline" /> Scores
+                </TabsTrigger>
+                <TabsTrigger value="reliability" className="gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm">
+                  <Shield className="h-4 w-4 hidden sm:inline" /> Reliability
+                </TabsTrigger>
+                <TabsTrigger value="students" className="gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm">
+                  <Users className="h-4 w-4 hidden sm:inline" /> Students
+                </TabsTrigger>
+                <TabsTrigger value="summary" className="gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm">
+                  <Activity className="h-4 w-4 hidden sm:inline" /> Summary
+                </TabsTrigger>
               </TabsList>
 
               <TabsContent value="scores" className="space-y-4">
                 <motion.div variants={fadeInUp} className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <Card className="card-premium border-0">
-                    <CardHeader><CardTitle className="text-lg">Score Statistics</CardTitle></CardHeader>
-                    <CardContent className="space-y-3">
+                  <Card className="card-premium border-0 shadow-sm">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        <Target className="h-5 w-5 text-primary" /> Score Statistics
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
                       <div className="flex justify-between">
                         <span className="text-muted-foreground">Average Score</span>
                         <span className="font-semibold">{analytics.scores.averageScore?.toFixed(1) ?? "N/A"}%</span>
@@ -225,8 +257,12 @@ const InstructorAnalytics = () => {
 
               <TabsContent value="reliability" className="space-y-4">
                 <motion.div variants={fadeInUp} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Card className="card-premium border-0">
-                    <CardHeader><CardTitle className="text-lg">System Reliability Metrics</CardTitle></CardHeader>
+                  <Card className="card-premium border-0 shadow-sm">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        <Shield className="h-5 w-5 text-primary" /> System Reliability
+                      </CardTitle>
+                    </CardHeader>
                     <CardContent className="space-y-3">
                       <div className="flex justify-between">
                         <span className="text-muted-foreground">Sync Failures</span>
@@ -261,8 +297,12 @@ const InstructorAnalytics = () => {
 
               <TabsContent value="students" className="space-y-4">
                 <motion.div variants={fadeInUp}>
-                  <Card className="card-premium border-0">
-                    <CardHeader><CardTitle className="text-lg">Student Performance</CardTitle></CardHeader>
+                  <Card className="card-premium border-0 shadow-sm">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        <Users className="h-5 w-5 text-primary" /> Student Performance
+                      </CardTitle>
+                    </CardHeader>
                     <CardContent>
                       <div className="overflow-x-auto">
                         <table className="w-full text-sm">
@@ -321,9 +361,11 @@ const InstructorAnalytics = () => {
 
               <TabsContent value="summary" className="space-y-4">
                 <motion.div variants={fadeInUp}>
-                  <Card className="card-premium border-0">
-                    <CardHeader className="flex flex-row items-center justify-between">
-                      <CardTitle className="text-lg">Exam Summary</CardTitle>
+                  <Card className="card-premium border-0 shadow-sm">
+                    <CardHeader className="flex flex-row items-center justify-between pb-2">
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        <Zap className="h-5 w-5 text-primary" /> Exam Summary
+                      </CardTitle>
                       {!summary && (
                         <Button
                           variant="outline"

@@ -5,9 +5,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { useMemo } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   ClipboardList, Play, FileText, RefreshCw, WifiOff,
-  Wifi, CheckCircle, Flag, Search, Download,
+  Wifi, CheckCircle, Flag, Search, Download, FileDown,
   Users, ChevronRight,
   Monitor, Clipboard, ClipboardPaste, Camera, CameraOff, Video, Shield, ShieldOff, Loader2, Sparkles,
 } from "lucide-react";
@@ -15,6 +17,7 @@ import { useAppSelector } from "@/hooks/useAppDispatch";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import * as api from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
+import { getAuditLogsByAttempt } from "@/lib/indexedDb";
 
 const eventConfig: Record<string, { label: string; icon: React.ElementType; color: string; bgColor: string }> = {
   session_start: { label: "Session Start", icon: Play, color: "text-success", bgColor: "bg-success/10" },
@@ -47,6 +50,9 @@ const eventConfig: Record<string, { label: string; icon: React.ElementType; colo
   "exam-terminated-fullscreen": { label: "🚫 Exam Terminated", icon: ShieldOff, color: "text-destructive", bgColor: "bg-destructive/10" },
 };
 
+/** Audit log for display: API shape plus optional offline flag */
+type AuditLogDisplay = api.AuditLog & { isOffline?: boolean };
+
 const AuditLogs = () => {
   const accessToken = useAppSelector((s) => s.auth.accessToken);
   const [exams, setExams] = useState<api.ApiExam[]>([]);
@@ -54,13 +60,34 @@ const AuditLogs = () => {
   const [attempts, setAttempts] = useState<api.ExamAttemptForMonitoring[]>([]);
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<api.AuditLog[]>([]);
-  const [selectedEvent, setSelectedEvent] = useState<api.AuditLog | null>(null);
+  const [offlineLogs, setOfflineLogs] = useState<Array<{ id: string; eventType: string; eventData: Record<string, unknown>; clientTimestamp: number }>>([]);
+  const [selectedEvent, setSelectedEvent] = useState<AuditLogDisplay | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingExams, setLoadingExams] = useState(true);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
   const [generatingSummary, setGeneratingSummary] = useState(false);
+
+  const mergedLogs = useMemo((): AuditLogDisplay[] => {
+    const offlineAsDisplay: AuditLogDisplay[] = offlineLogs.map((ol) => ({
+      id: ol.id,
+      attemptId: selectedAttemptId ?? "",
+      eventType: ol.eventType,
+      eventData: ol.eventData,
+      clientTimestamp: new Date(ol.clientTimestamp).toISOString(),
+      serverTimestamp: new Date(ol.clientTimestamp).toISOString(),
+      ipAddress: null,
+      userAgent: null,
+      previousLogHash: null,
+      logHash: "",
+      createdAt: new Date(ol.clientTimestamp).toISOString(),
+      isOffline: true,
+    }));
+    const combined = [...auditLogs, ...offlineAsDisplay];
+    combined.sort((a, b) => new Date(a.serverTimestamp).getTime() - new Date(b.serverTimestamp).getTime());
+    return combined;
+  }, [auditLogs, offlineLogs, selectedAttemptId]);
 
   const fetchExams = useCallback(async () => {
     if (!accessToken) {
@@ -95,10 +122,21 @@ const AuditLogs = () => {
     if (!accessToken || !selectedAttemptId) return;
     setLoadingLogs(true);
     try {
-      const logs = await api.listAuditLogs(accessToken, selectedAttemptId);
+      const [logs, offline] = await Promise.all([
+        api.listAuditLogs(accessToken, selectedAttemptId),
+        getAuditLogsByAttempt(selectedAttemptId),
+      ]);
       setAuditLogs(logs);
+      setOfflineLogs(offline.map((o) => ({ id: o.id, eventType: o.eventType, eventData: o.eventData, clientTimestamp: o.clientTimestamp })));
     } catch (e) {
+      setAuditLogs([]);
       toast({ title: "Failed to load audit logs", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+      try {
+        const offline = await getAuditLogsByAttempt(selectedAttemptId);
+        setOfflineLogs(offline.map((o) => ({ id: o.id, eventType: o.eventType, eventData: o.eventData, clientTimestamp: o.clientTimestamp })));
+      } catch {
+        setOfflineLogs([]);
+      }
     } finally {
       setLoadingLogs(false);
     }
@@ -121,19 +159,25 @@ const AuditLogs = () => {
       void fetchAuditLogs();
     } else {
       setAuditLogs([]);
+      setOfflineLogs([]);
       setSummary(null);
     }
   }, [selectedAttemptId, fetchAuditLogs]);
 
-  // Auto-generate summary when audit logs are loaded
+  // Auto-generate summary when merged logs are loaded (includes offline)
   useEffect(() => {
-    if (auditLogs.length > 0 && accessToken && selectedAttemptId && !summary && !generatingSummary) {
+    if (mergedLogs.length > 0 && accessToken && selectedAttemptId && !summary && !generatingSummary) {
       const generate = async () => {
         setGeneratingSummary(true);
         try {
           const result = await api.generateAuditSummary(accessToken, {
             attemptId: selectedAttemptId,
-            auditLogs,
+            auditLogs: mergedLogs.map((e) => ({
+              ...e,
+              serverTimestamp: e.serverTimestamp,
+              eventType: e.eventType,
+              eventData: e.eventData,
+            })),
           });
           setSummary(result.summary);
         } catch (e) {
@@ -148,16 +192,21 @@ const AuditLogs = () => {
       };
       void generate();
     }
-  }, [auditLogs, accessToken, selectedAttemptId, summary, generatingSummary]);
+  }, [mergedLogs, accessToken, selectedAttemptId, summary, generatingSummary]);
 
   const handleGenerateSummary = async () => {
-    if (!accessToken || !selectedAttemptId || auditLogs.length === 0) return;
+    if (!accessToken || !selectedAttemptId || mergedLogs.length === 0) return;
     setGeneratingSummary(true);
     setSummary(null);
     try {
       const result = await api.generateAuditSummary(accessToken, {
         attemptId: selectedAttemptId,
-        auditLogs,
+        auditLogs: mergedLogs.map((e) => ({
+          ...e,
+          serverTimestamp: e.serverTimestamp,
+          eventType: e.eventType,
+          eventData: e.eventData,
+        })),
       });
       setSummary(result.summary);
     } catch (e) {
@@ -171,6 +220,39 @@ const AuditLogs = () => {
     }
   };
 
+  const handleExportCsv = () => {
+    const headers = ["Timestamp", "Event Type", "Source", "Event Data"];
+    const rows = mergedLogs.map((e) => [
+      new Date(e.serverTimestamp).toISOString(),
+      e.eventType,
+      (e as AuditLogDisplay).isOffline ? "offline" : "server",
+      JSON.stringify(e.eventData),
+    ]);
+    const csv = [headers.join(","), ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit-logs-${selectedAttemptId ?? "export"}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "CSV exported", description: "Audit logs including offline events have been downloaded." });
+  };
+
+  const handleDownloadSummaryMarkdown = () => {
+    if (!summary || !selectedAttempt) return;
+    const name = `${selectedAttempt.student.firstName}-${selectedAttempt.student.lastName}`.replace(/\s+/g, "-");
+    const md = `# Audit Log Summary — ${name}\n\n**Attempt ID:** ${selectedAttemptId}\n**Generated:** ${new Date().toISOString()}\n\n---\n\n${summary}`;
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit-summary-${name}-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "Summary downloaded", description: "Markdown file has been saved." });
+  };
+
   const handleSelectAttempt = (attemptId: string) => {
     setSelectedAttemptId(attemptId);
     setSelectedEvent(null);
@@ -178,7 +260,7 @@ const AuditLogs = () => {
     setSummary(null);
   };
 
-  const filteredEvents = auditLogs.filter(
+  const filteredEvents = mergedLogs.filter(
     (e) => e.eventType.toLowerCase().includes(searchQuery.toLowerCase()) || JSON.stringify(e.eventData).toLowerCase().includes(searchQuery.toLowerCase())
   );
 
@@ -299,12 +381,21 @@ const AuditLogs = () => {
                 {selectedAttempt?.student.firstName} {selectedAttempt?.student.lastName}'s Audit Logs
               </h1>
               <p className="text-muted-foreground">
-                {auditLogs.length > 0 ? `${auditLogs.length} events tracked` : "No audit events recorded"}
+                {mergedLogs.length > 0
+                  ? `${mergedLogs.length} events (${auditLogs.length} server${offlineLogs.length > 0 ? `, ${offlineLogs.length} offline` : ""})`
+                  : "No audit events recorded"}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm"><Download className="h-4 w-4 mr-2" /> Export CSV</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={mergedLogs.length === 0}>
+              <Download className="h-4 w-4 mr-2" /> Export CSV
+            </Button>
+            {summary && (
+              <Button variant="outline" size="sm" onClick={handleDownloadSummaryMarkdown}>
+                <FileDown className="h-4 w-4 mr-2" /> Summary (.md)
+              </Button>
+            )}
           </div>
         </motion.div>
 
@@ -320,10 +411,10 @@ const AuditLogs = () => {
           <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="p-4 rounded-xl bg-primary/10 border border-primary/30">
             <div className="flex items-center gap-2 mb-3">
               <Sparkles className="h-5 w-5 text-primary shrink-0" />
-              <h3 className="font-medium text-foreground text-sm">AI-Generated Summary</h3>
+              <h3 className="font-medium text-foreground text-sm">AI-Generated Summary (Markdown)</h3>
             </div>
-            <div className="prose prose-sm max-w-none">
-              <p className="text-sm text-foreground whitespace-pre-wrap">{summary}</p>
+            <div className="prose prose-sm dark:prose-invert max-w-none text-sm text-foreground">
+              <ReactMarkdown>{summary}</ReactMarkdown>
             </div>
           </motion.div>
         )}
@@ -369,6 +460,9 @@ const AuditLogs = () => {
                           >
                             <div className="flex items-center gap-2 mb-0.5">
                               <span className={`text-xs font-medium ${config.color}`}>{config.label}</span>
+                              {(event as AuditLogDisplay).isOffline && (
+                                <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-600 dark:text-amber-400">Offline</Badge>
+                              )}
                               {event.eventType.includes("flag") && <Badge variant="outline" className="text-xs border-accent/30 text-accent">Alert</Badge>}
                             </div>
                             <p className="text-sm text-foreground line-clamp-1">
@@ -422,7 +516,12 @@ const AuditLogs = () => {
                             <p className="text-xs text-muted-foreground">{new Date(selectedEvent.serverTimestamp).toLocaleString()}</p>
                           </div>
                         </div>
-                        <Badge variant="outline">{selectedEvent.eventType}</Badge>
+                        <div className="flex items-center gap-2">
+                          {(selectedEvent as AuditLogDisplay).isOffline && (
+                            <Badge variant="outline" className="border-amber-500/50 text-amber-600 dark:text-amber-400">Offline</Badge>
+                          )}
+                          <Badge variant="outline">{selectedEvent.eventType}</Badge>
+                        </div>
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-4">

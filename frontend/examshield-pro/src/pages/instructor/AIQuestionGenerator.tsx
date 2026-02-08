@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import ReactMarkdown from "react-markdown";
 import { motion, AnimatePresence } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -219,7 +220,15 @@ const AIQuestionGenerator = () => {
     {
       id: "welcome",
       role: "assistant",
-      content: "Hello! 👋 I'm your AI Question Generator. I can create exam questions based on your course materials.\n\n**Note:** This is a demo template generator. Select a question bank, then tell me the **topic**, **question type** (MCQ, True/False, Essay, Others), **difficulty** (Easy, Medium, Hard), and **marks per question**, and I'll generate template questions for you!\n\nYou can also specify how many questions you'd like.",
+      content: `Hello! I'm your **AI Question Generator** powered by Gemini. I create exam questions from your course topics.
+
+**How to use:**
+1. Select a **Question Bank**
+2. Enter a **topic** (e.g. Data Structures, Machine Learning)
+3. Choose **type** (MCQ, True/False, Essay, Others), **difficulty**, **marks**, and **count**
+4. Click **Generate** — questions are added to your bank in **markdown** format
+
+All content is kept in **markdown** for easy editing and readability.`,
     },
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -319,7 +328,7 @@ const AIQuestionGenerator = () => {
       const assistantMsg: ChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: `I've generated **${generatedQuestions.length} ${difficulty} ${type.toUpperCase()} question${generatedQuestions.length > 1 ? "s" : ""}** on **${topic}** (${marksNum} marks each) using AI. They've been added to your Question Bank!`,
+        content: `I've generated **${generatedQuestions.length} ${difficulty} ${type.toUpperCase()} question${generatedQuestions.length > 1 ? "s" : ""}** on **${topic}** (${marksNum} marks each) using **Gemini**. They've been added to your Question Bank in markdown format.`,
         questions: generatedQuestions,
       };
 
@@ -382,12 +391,16 @@ const AIQuestionGenerator = () => {
                   )}
                 </div>
                 <div className={`max-w-[80%] ${msg.role === "user" ? "text-right" : ""}`}>
-                  <div className={`inline-block p-4 rounded-2xl text-sm leading-relaxed ${
+                  <div className={`inline-block p-4 rounded-2xl text-sm leading-relaxed prose prose-sm dark:prose-invert max-w-none ${
                     msg.role === "user"
-                      ? "bg-primary text-primary-foreground rounded-tr-md"
+                      ? "bg-primary text-primary-foreground rounded-tr-md prose-p:text-primary-foreground [&_*]:text-primary-foreground"
                       : "bg-card border border-border rounded-tl-md"
                   }`}>
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                    {msg.role === "assistant" ? (
+                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    ) : (
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                    )}
                   </div>
 
                   {/* Generated questions display */}
@@ -406,7 +419,9 @@ const AIQuestionGenerator = () => {
                                   <Badge variant="outline" className="text-xs capitalize">{q.difficulty}</Badge>
                                   <span className="text-xs text-muted-foreground">{q.points} pts</span>
                                 </div>
-                                <p className="text-sm text-foreground">{q.text}</p>
+                                <div className="text-sm text-foreground prose prose-sm dark:prose-invert max-w-none [&_p]:my-0.5">
+                                  <ReactMarkdown>{q.text}</ReactMarkdown>
+                                </div>
                                 {q.options && (
                                   <div className="mt-2 space-y-1">
                                     {q.options.map((opt, oi) => (

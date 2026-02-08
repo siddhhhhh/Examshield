@@ -47,16 +47,20 @@ export async function generateQuestions(opts) {
 
   const prompt = `You are an expert exam question writer. Generate exactly ${count} ${typeLabel} questions${difficulty} on the topic: "${topic}"${subject ? ` (subject: ${subject})` : ''}.
 
+Use Markdown formatting in all text:
+- questionText: use **bold**, *italic*, lists, \`code\`, and block structure where helpful (e.g. for code questions use \`\`\`code blocks\`\`\`).
+- options (if any): keep option text clear; you may use markdown inside options (e.g. **Key term**).
+
 Return a valid JSON array only, no other text. Each object must have:
-- questionText (string)
+- questionText (string, markdown formatted)
 - questionType ("${questionType}")
 - difficultyLevel (number 1-5, optional)
 - points (number, default 1)
 - options (array of strings, only for multiple_choice or true_false)
-- correctAnswer (for MCQ: string or { "value": "optionLetter" }; for true_false: true/false; for short_answer/essay/code: string or sample answer)
+- correctAnswer (for MCQ: string or { "value": "optionLetter" }; for true_false: true/false; for short_answer/essay/code: string or sample answer in markdown if needed)
 
 Example shape for multiple_choice:
-{ "questionText": "...", "questionType": "multiple_choice", "difficultyLevel": 2, "points": 1, "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "correctAnswer": "A" }
+{ "questionText": "What is the **time complexity** of binary search?", "questionType": "multiple_choice", "difficultyLevel": 2, "points": 1, "options": ["O(n)", "O(log n)", "O(n²)", "O(1)"], "correctAnswer": "B" }
 
 Output only the JSON array.`;
 
