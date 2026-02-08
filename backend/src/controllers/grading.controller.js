@@ -4,6 +4,24 @@ import { ApiError } from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { logger } from '../utils/logger.js';
 import { autoGradeAttemptService } from '../services/grading.service.js';
+import { generateExamSummary } from '../services/examSummary.service.js';
+
+function toNum(v) {
+  if (v == null) return 0;
+  if (typeof v === 'number' && !Number.isNaN(v)) return v;
+  if (typeof v === 'object' && v && typeof v.toNumber === 'function') return v.toNumber();
+  const n = Number(v);
+  return Number.isNaN(n) ? 0 : n;
+}
+
+function isNewerAnswer(current, existing) {
+  const curVer = current.version ?? 0;
+  const exVer = existing.version ?? 0;
+  if (curVer !== exVer) return curVer > exVer;
+  const curTime = current.syncedAtServer ? new Date(current.syncedAtServer).getTime() : 0;
+  const exTime = existing.syncedAtServer ? new Date(existing.syncedAtServer).getTime() : 0;
+  return curTime > exTime;
+}
 
 /** Auto-grade objective questions for an attempt (call after submit or from job) */
 export const autoGradeAttempt = asyncHandler(async (req, res) => {
@@ -46,13 +64,21 @@ export const manualGradeAnswer = asyncHandler(async (req, res) => {
     data,
   });
   const attemptId = answer.attemptId;
-  const answers = await prisma.studentAnswer.findMany({
+  const allAnswers = await prisma.studentAnswer.findMany({
     where: { attemptId },
     include: { question: { select: { points: true } } },
   });
+  // One row per question (latest by version) so we don't double-count essay saves
+  const byQuestion = new Map();
+  for (const a of allAnswers) {
+    const existing = byQuestion.get(a.questionId);
+    if (!existing || isNewerAnswer(a, existing)) {
+      byQuestion.set(a.questionId, a);
+    }
+  }
   let score = 0;
   let maxScore = 0;
-  for (const a of answers) {
+  for (const a of byQuestion.values()) {
     const p = toNum(a.pointsAwarded);
     const m = toNum(a.question?.points ?? 1);
     score += p;
@@ -102,18 +128,15 @@ export const getAttemptResult = asyncHandler(async (req, res) => {
   if (!['graded', 'submitted', 'auto_submitted'].includes(attempt.status)) {
     throw new ApiError(400, 'Result not available yet');
   }
-  
-  // Deduplicate answers: keep only the latest version per question
-  const answersByQuestionId = new Map();
+  // One row per question: keep latest answer by version (essay/short_answer get multiple saves)
+  const byQuestion = new Map();
   for (const a of attempt.answers) {
-    const existing = answersByQuestionId.get(a.questionId);
-    // Keep the answer with the highest version for each question
-    if (!existing || (a.version !== undefined && existing.version !== undefined && a.version > existing.version)) {
-      answersByQuestionId.set(a.questionId, a);
+    const existing = byQuestion.get(a.questionId);
+    if (!existing || isNewerAnswer(a, existing)) {
+      byQuestion.set(a.questionId, a);
     }
   }
-  
-  const answers = Array.from(answersByQuestionId.values()).map((a) => ({
+  const answers = Array.from(byQuestion.values()).map((a) => ({
     id: a.id,
     questionId: a.questionId,
     questionText: a.question?.questionText,
