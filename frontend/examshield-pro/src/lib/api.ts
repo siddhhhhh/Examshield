@@ -1081,7 +1081,7 @@ export async function generateAuditSummary(
   payload: GenerateSummaryPayload
 ): Promise<GenerateSummaryResponse> {
   // Use chat endpoint with a formatted prompt
-  const prompt = `Analyze the following audit logs for a student exam attempt and provide a concise summary of their actions, highlighting any integrity concerns or notable patterns:
+  const prompt = `Analyze the following audit logs for a student exam attempt and provide a concise summary in Markdown format. Include both server-synced and offline-recorded events.
 
 Attempt ID: ${payload.attemptId}
 Total Events: ${payload.auditLogs.length}
@@ -1091,7 +1091,7 @@ ${payload.auditLogs.map((log, i) =>
   `${i + 1}. [${new Date(log.serverTimestamp).toLocaleString()}] ${log.eventType}: ${JSON.stringify(log.eventData)}`
 ).join('\n')}
 
-Please provide a clear, structured summary that includes:
+Provide your response in Markdown with clear headers (##) and bullet points. Include:
 1. Overall exam activity timeline
 2. Any integrity violations or suspicious behavior
 3. Connection stability (offline/online events)

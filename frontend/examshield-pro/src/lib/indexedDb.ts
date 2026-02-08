@@ -271,6 +271,14 @@ export async function getPendingAuditLogs(attemptId: string): Promise<OfflineAud
 }
 
 /**
+ * Get all audit logs for an attempt (pending + synced) for display/export including offline logs.
+ */
+export async function getAuditLogsByAttempt(attemptId: string): Promise<OfflineAuditLog[]> {
+  const db = await getDb();
+  return db.getAllFromIndex(AUDIT_LOGS_STORE, "by-attempt", attemptId);
+}
+
+/**
  * Get all pending audit logs (across all attempts).
  */
 export async function getAllPendingAuditLogs(): Promise<OfflineAuditLog[]> {

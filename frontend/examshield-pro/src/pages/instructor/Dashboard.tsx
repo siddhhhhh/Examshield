@@ -25,24 +25,20 @@ const InstructorDashboard = () => {
   const [violations, setViolations] = useState<api.IntegrityViolation[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [dashboardStats, setDashboardStats] = useState<api.DashboardStats | null>(null);
-
   const fetchData = useCallback(async () => {
     if (!accessToken) return;
     setLoading(true);
     try {
-      const [examsList, allViolations, stats] = await Promise.all([
+      const [examsList, allViolations] = await Promise.all([
         api.listExams(accessToken),
         Promise.all(
           (await api.listExams(accessToken))
             .filter((e) => e.isPublished)
             .map((e) => api.listViolationsForExam(accessToken, e.id).catch(() => []))
         ).then((arr) => arr.flat()),
-        api.getDashboardStats(accessToken).catch(() => null),
       ]);
       setExams(Array.isArray(examsList) ? examsList : []);
       setViolations(allViolations);
-      setDashboardStats(stats);
     } catch (e) {
       toast({ title: "Failed to load data", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
     } finally {
@@ -68,11 +64,13 @@ const InstructorDashboard = () => {
     return start > now;
   });
 
+  // Use client-computed values from fetched exams/violations so stats always match the data on screen
+  const unreviewedViolations = violations.filter((v) => !v.reviewed).length;
   const stats = [
-    { label: "Active Exams", value: dashboardStats?.activeExams ?? activeExams.length, icon: FileText, color: "text-primary" },
-    { label: "Upcoming Exams", value: dashboardStats?.upcomingExams ?? upcomingExams.length, icon: Users, color: "text-secondary" },
-    { label: "Integrity Alerts", value: dashboardStats?.integrityAlerts ?? violations.filter((v) => !v.reviewed).length, icon: AlertTriangle, color: "text-accent" },
-    { label: "Total Exams", value: dashboardStats?.totalExams ?? exams.length, icon: TrendingUp, color: "text-success" },
+    { label: "Active Exams", value: activeExams.length, icon: FileText, color: "text-primary" },
+    { label: "Upcoming Exams", value: upcomingExams.length, icon: Users, color: "text-secondary" },
+    { label: "Integrity Alerts", value: unreviewedViolations, icon: AlertTriangle, color: "text-accent" },
+    { label: "Total Exams", value: exams.length, icon: TrendingUp, color: "text-success" },
   ];
 
   const getExamStatus = (exam: api.ApiExam): string => {
@@ -217,7 +215,7 @@ const InstructorDashboard = () => {
         </motion.div>
 
         {/* Integrity Alerts */}
-        {violations.filter((v) => !v.reviewed).length > 0 && (
+        {unreviewedViolations > 0 && (
           <motion.div variants={fadeInUp}>
             <Card className="card-premium border-0">
               <CardHeader><CardTitle className="text-lg">Recent Integrity Alerts</CardTitle></CardHeader>
