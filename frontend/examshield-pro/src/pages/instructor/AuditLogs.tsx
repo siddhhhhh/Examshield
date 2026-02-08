@@ -110,7 +110,7 @@ const AuditLogs = () => {
     setLoading(true);
     try {
       const attemptsData = await api.getExamAttempts(accessToken, selectedExamId);
-      setAttempts(attemptsData);
+      setAttempts(attemptsData.attempts || []);
     } catch (e) {
       toast({ title: "Failed to load attempts", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
     } finally {

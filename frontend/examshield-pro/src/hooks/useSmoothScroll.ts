@@ -12,31 +12,52 @@ export const useSmoothScroll = () => {
     // Respect user preference for reduced motion
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const lenis = new Lenis({
-      duration: prefersReducedMotion ? 0.5 : 1.2,
-      easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-      orientation: "vertical",
-      gestureOrientation: "vertical",
-      smoothWheel: true,
-      touchMultiplier: 2,
-    });
+    try {
+      const lenis = new Lenis({
+        duration: prefersReducedMotion ? 0.3 : 1,
+        easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+        orientation: "vertical",
+        gestureOrientation: "vertical",
+        smoothWheel: true,
+        touchMultiplier: 2,
+        lerp: prefersReducedMotion ? 1 : 0.1,
+      });
 
-    lenisRef.current = lenis;
+      lenisRef.current = lenis;
 
-    // Connect Lenis scroll to GSAP ScrollTrigger
-    lenis.on("scroll", ScrollTrigger.update);
+      // Prevent default scroll behavior and use Lenis instead
+      const handleWheel = (e: WheelEvent) => {
+        // Let Lenis handle the scroll
+      };
 
-    gsap.ticker.add((time) => {
-      lenis.raf(time * 1000);
-    });
+      // Connect Lenis scroll to GSAP ScrollTrigger
+      lenis.on("scroll", () => {
+        ScrollTrigger.update();
+      });
 
-    gsap.ticker.lagSmoothing(0);
+      // Use RAF callback for smooth animation frame updates
+      gsap.ticker.add((time) => {
+        lenis.raf(time * 1000);
+      });
 
-    return () => {
-      lenis.destroy();
-      gsap.ticker.remove(lenis.raf as any);
-      ScrollTrigger.getAll().forEach((t) => t.kill());
-    };
+      gsap.ticker.lagSmoothing(0);
+
+      return () => {
+        // Cleanup function
+        try {
+          gsap.ticker.remove((time) => {
+            lenis.raf(time * 1000);
+          });
+          ScrollTrigger.getAll().forEach((t) => t.kill());
+          lenis.destroy();
+        } catch (e) {
+          console.error("Cleanup error:", e);
+        }
+      };
+    } catch (e) {
+      console.error("Lenis initialization error:", e);
+      return;
+    }
   }, []);
 
   return lenisRef;
