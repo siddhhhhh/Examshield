@@ -168,20 +168,52 @@ const StudentResponses = () => {
     setSaving(true);
     try {
       let savedCount = 0;
+      let errors: string[] = [];
+
       for (const answer of attemptResult.answers) {
         const questionType = answer.questionType;
         const isEssay = questionType === "essay" || questionType === "short_answer";
         if (isEssay) {
-          const score = manualScores[answer.id] ?? 0;
+          const score = manualScores[answer.id];
+          const maxPoints = answer.points ? Number(answer.points) : 0;
+
+          // Validate score
+          if (score === undefined || score === null) {
+            errors.push(`Question ${answer.questionText?.substring(0, 50)}... - Score required`);
+            continue;
+          }
+
+          if (score < 0 || score > maxPoints) {
+            errors.push(`Question ${answer.questionText?.substring(0, 50)}... - Score must be between 0 and ${maxPoints}`);
+            continue;
+          }
+
           const feedback = manualFeedback[answer.id] ?? "";
-          await api.manualGradeAnswer(accessToken, answer.id, {
-            pointsAwarded: score,
-            feedback: feedback || undefined,
-          });
-          savedCount++;
+          try {
+            await api.manualGradeAnswer(accessToken, answer.id, {
+              pointsAwarded: score,
+              feedback: feedback || undefined,
+              isCorrect: score >= (maxPoints * 0.7),
+            });
+            savedCount++;
+          } catch (err) {
+            errors.push(`Failed to save ${answer.questionText?.substring(0, 30)}...`);
+          }
         }
       }
-      toast({ title: "Grades saved ✓", description: `Updated ${savedCount} answer${savedCount !== 1 ? "s" : ""}.` });
+
+      if (errors.length > 0) {
+        toast({ 
+          title: "Partial save", 
+          description: `Saved ${savedCount} answers. Errors: ${errors.join(", ")}`, 
+          variant: "destructive" 
+        });
+      } else {
+        toast({ 
+          title: "Grades saved ✓", 
+          description: `Updated ${savedCount} answer${savedCount !== 1 ? "s" : ""}.` 
+        });
+      }
       void fetchAttemptResult();
     } catch (e) {
       toast({ title: "Failed to save grades", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
@@ -509,42 +541,69 @@ const StudentResponses = () => {
 
                       {/* Essay answers */}
                       {isEssay && (
-                        <div className="space-y-3">
-                          <div className="p-3 rounded-lg bg-muted/50 border border-border">
-                            <div className="flex items-center gap-2 mb-2">
-                              <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
-                              <span className="text-xs text-muted-foreground font-medium">Student's Response</span>
+                        <div className="space-y-4">
+                          <div className="p-4 rounded-lg bg-muted/50 border border-border">
+                            <div className="flex items-center gap-2 mb-3">
+                              <MessageSquare className="h-4 w-4 text-muted-foreground" />
+                              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Student Response</span>
                             </div>
-                            <p className="text-sm text-foreground whitespace-pre-wrap">
+                            <p className="text-sm text-foreground whitespace-pre-wrap leading-relaxed max-h-96 overflow-y-auto">
                               {answer.answerText || (answer.answerData ? JSON.stringify(answer.answerData) : "No response submitted")}
                             </p>
                           </div>
-                          <div className="flex items-center gap-3 p-3 rounded-lg border border-accent/20 bg-accent/5">
-                            <PenLine className="h-4 w-4 text-accent shrink-0" />
-                            <span className="text-sm font-medium text-foreground">Score:</span>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={maxPoints}
-                              value={manualScores[answer.id] ?? pointsAwarded}
-                              onChange={(e) => setManualScores((prev) => ({
-                                ...prev,
-                                [answer.id]: Math.min(maxPoints, Math.max(0, Number(e.target.value) || 0)),
-                              }))}
-                              className="w-20 h-8 text-center text-sm"
-                            />
-                            <span className="text-sm text-muted-foreground">/ {maxPoints}</span>
+                          
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-2">
+                              <label className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Score</label>
+                              <div className="flex items-center gap-2 p-3 rounded-lg border border-accent/20 bg-accent/5">
+                                <PenLine className="h-4 w-4 text-accent shrink-0" />
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={maxPoints}
+                                  value={manualScores[answer.id] ?? pointsAwarded}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value) || 0;
+                                    setManualScores((prev) => ({
+                                      ...prev,
+                                      [answer.id]: Math.min(maxPoints, Math.max(0, val)),
+                                    }));
+                                  }}
+                                  placeholder="0"
+                                  className="flex-1 h-8 text-center text-sm font-medium"
+                                />
+                                <span className="text-sm font-medium text-muted-foreground shrink-0">/ {maxPoints}</span>
+                              </div>
+                            </div>
+                            
+                            <div className="space-y-2">
+                              <label className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Progress</label>
+                              <div className="p-3 rounded-lg border border-border bg-muted/30 flex items-center">
+                                <div className="flex-1">
+                                  <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+                                    <div 
+                                      className="h-full bg-gradient-to-r from-primary via-blue-500 to-primary transition-all duration-300" 
+                                      style={{ width: `${Math.min(100, ((manualScores[answer.id] ?? pointsAwarded) / maxPoints) * 100)}%` }}
+                                    />
+                                  </div>
+                                </div>
+                                <span className="text-xs font-medium text-muted-foreground ml-2">
+                                  {Math.round(((manualScores[answer.id] ?? pointsAwarded) / maxPoints) * 100)}%
+                                </span>
+                              </div>
+                            </div>
                           </div>
+                          
                           <div className="space-y-2">
-                            <label className="text-xs text-muted-foreground font-medium">Feedback (optional)</label>
+                            <label className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Feedback (optional)</label>
                             <Textarea
                               value={manualFeedback[answer.id] ?? answer.feedback ?? ""}
                               onChange={(e) => setManualFeedback((prev) => ({
                                 ...prev,
                                 [answer.id]: e.target.value,
                               }))}
-                              placeholder="Add feedback for the student..."
-                              className="min-h-[80px] text-sm"
+                              placeholder="Provide constructive feedback for the student..."
+                              className="min-h-[100px] text-sm resize-none focus:ring-accent"
                             />
                           </div>
                         </div>
@@ -564,11 +623,22 @@ const StudentResponses = () => {
           )}
 
           {essayAnswers.length > 0 && (
-            <motion.div variants={fadeInUp} className="sticky bottom-4 flex justify-end">
+            <motion.div 
+              variants={fadeInUp} 
+              className="flex flex-col sm:flex-row gap-3 justify-end pt-6 mt-8 border-t border-border sticky bottom-0 bg-background/95 backdrop-blur-sm px-4 py-4 rounded-t-lg shadow-lg"
+            >
+              <Button
+                variant="outline"
+                onClick={() => setSelectedAttemptId(null)}
+                className="order-2 sm:order-1"
+              >
+                <ArrowLeft className="h-4 w-4 mr-2" />
+                Cancel
+              </Button>
               <Button
                 onClick={handleSaveGrades}
-                disabled={saving}
-                className="gradient-primary text-primary-foreground border-0 shadow-lg shadow-primary/20"
+                disabled={saving || needsManualGrading && essayAnswers.some((a) => manualScores[a.id] === undefined)}
+                className="order-1 sm:order-2 gradient-primary text-primary-foreground border-0 shadow-lg shadow-primary/20"
               >
                 {saving ? (
                   <>
