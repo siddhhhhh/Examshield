@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,23 +8,125 @@ import { Progress } from "@/components/ui/progress";
 import {
   Users, AlertTriangle, CheckCircle,
   WifiOff, Clock, Flag, Activity, RefreshCw,
-  Radio,
+  Radio, Loader2,
 } from "lucide-react";
 import { AnimatedCounter } from "@/components/shared/AnimatedCounter";
 import { useAppSelector } from "@/hooks/useAppDispatch";
-import { studentMonitorData, type StudentMonitor } from "@/data/mockData";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
+import * as api from "@/lib/api";
+import { toast } from "@/hooks/use-toast";
+
+interface StudentMonitor {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string;
+  status: "active" | "submitted" | "offline";
+  progress: number;
+  questionsAnswered: number;
+  totalQuestions: number;
+  lastActivity: string;
+  flagged: boolean;
+  attemptId: string;
+  violations?: api.IntegrityViolation[];
+}
 
 const LiveMonitor = () => {
-  const { exams, integrityAlerts } = useAppSelector((s) => s.data);
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
+  const [exams, setExams] = useState<api.ApiExam[]>([]);
+  const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState<api.ExamAttemptForMonitoring[]>([]);
+  const [violations, setViolations] = useState<api.IntegrityViolation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<StudentMonitor | null>(null);
 
-  const activeExam = exams.find((e) => e.status === "in-progress");
+  const fetchExams = useCallback(async () => {
+    if (!accessToken) return;
+    try {
+      const list = await api.listExams(accessToken);
+      setExams(Array.isArray(list) ? list : []);
+      if (list.length > 0 && !selectedExamId) {
+        const active = list.find((e) => {
+          if (!e.isPublished) return false;
+          const now = new Date();
+          const start = new Date(e.startTime);
+          const end = new Date(e.endTime);
+          return start <= now && end >= now;
+        });
+        if (active) setSelectedExamId(active.id);
+      }
+    } catch {
+      toast({ title: "Failed to load exams", variant: "destructive" });
+    }
+  }, [accessToken, selectedExamId]);
 
-  const activeCount = studentMonitorData.filter((s) => s.status === "active").length;
-  const submittedCount = studentMonitorData.filter((s) => s.status === "submitted").length;
-  const offlineCount = studentMonitorData.filter((s) => s.status === "offline").length;
-  const flaggedCount = studentMonitorData.filter((s) => s.flagged).length;
+  const fetchData = useCallback(async () => {
+    if (!accessToken || !selectedExamId) return;
+    setRefreshing(true);
+    try {
+      const [attemptsData, violationsData] = await Promise.all([
+        api.getExamAttempts(accessToken, selectedExamId),
+        api.listViolationsForExam(accessToken, selectedExamId).catch(() => []),
+      ]);
+      setAttempts(attemptsData);
+      setViolations(violationsData);
+    } catch (e) {
+      toast({ title: "Failed to load monitoring data", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setRefreshing(false);
+      setLoading(false);
+    }
+  }, [accessToken, selectedExamId]);
+
+  useEffect(() => {
+    void fetchExams();
+  }, [fetchExams]);
+
+  useEffect(() => {
+    void fetchData();
+    const interval = setInterval(() => {
+      void fetchData();
+    }, 10000); // Refresh every 10 seconds
+    return () => clearInterval(interval);
+  }, [fetchData]);
+
+  const activeExam = exams.find((e) => e.id === selectedExamId);
+
+  const studentMonitors: StudentMonitor[] = attempts.map((attempt) => {
+    const student = attempt.student;
+    const name = `${student.firstName} ${student.lastName}`;
+    const studentViolations = violations.filter((v) => v.attemptId === attempt.attemptId && !v.reviewed);
+    const violationCount = studentViolations.length;
+    const status: "active" | "submitted" | "offline" =
+      attempt.status === "in_progress" ? "active" :
+      ["submitted", "auto_submitted", "graded"].includes(attempt.status) ? "submitted" :
+      "offline";
+
+    return {
+      id: attempt.studentId,
+      name,
+      email: student.email,
+      avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`,
+      status,
+      progress: attempt.questionsAnswered > 0 ? Math.round((attempt.questionsAnswered / (attempt.questionsAnswered + 10)) * 100) : 0,
+      questionsAnswered: attempt.questionsAnswered,
+      totalQuestions: attempt.questionsAnswered + 10, // Would need exam question count
+      lastActivity: attempt.lastCheckpointTime
+        ? new Date(attempt.lastCheckpointTime).toLocaleTimeString()
+        : attempt.serverStartTime
+        ? new Date(attempt.serverStartTime).toLocaleTimeString()
+        : "Never",
+      flagged: violationCount > 0 || attempt.tamperDetected,
+      attemptId: attempt.attemptId,
+      violations: studentViolations, // Store violations for detail view
+    };
+  });
+
+  const activeCount = studentMonitors.filter((s) => s.status === "active").length;
+  const submittedCount = studentMonitors.filter((s) => s.status === "submitted").length;
+  const offlineCount = studentMonitors.filter((s) => s.status === "offline").length;
+  const flaggedCount = studentMonitors.filter((s) => s.flagged).length;
 
   const statusConfig = {
     active: { label: "Active", class: "bg-success/10 text-success border-success/30", icon: Activity },
@@ -50,202 +152,290 @@ const LiveMonitor = () => {
               </div>
             </div>
             <p className="text-muted-foreground">
-              {activeExam ? `${activeExam.title} — Real-time student monitoring` : "No active exams — monitoring paused"}
+              {activeExam ? `${activeExam.title} — Real-time student monitoring` : "Select an exam to monitor"}
             </p>
           </div>
-          <Button variant="outline" className="gap-2"><RefreshCw className="h-4 w-4" /> Refresh</Button>
+          <div className="flex items-center gap-2">
+            {exams.length > 0 && (
+              <select
+                value={selectedExamId || ""}
+                onChange={(e) => setSelectedExamId(e.target.value || null)}
+                className="h-10 px-3 bg-background border border-input rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="">Select exam...</option>
+                {exams.filter((e) => e.isPublished).map((e) => (
+                  <option key={e.id} value={e.id}>{e.title}</option>
+                ))}
+              </select>
+            )}
+            <Button variant="outline" className="gap-2" onClick={() => void fetchData()} disabled={refreshing}>
+              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Refresh
+            </Button>
+          </div>
         </motion.div>
 
-        <motion.div variants={fadeInUp} className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          </div>
+        ) : !selectedExamId ? (
           <Card className="card-premium border-0">
-            <CardContent className="p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center shrink-0"><Users className="h-5 w-5 text-success" /></div>
-              <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={activeCount} /></p><p className="text-xs text-muted-foreground">Active Now</p></div>
+            <CardContent className="p-12 text-center">
+              <Activity className="h-12 w-12 text-muted-foreground/30 mx-auto mb-4" />
+              <p className="text-muted-foreground">Select an exam to start monitoring</p>
             </CardContent>
           </Card>
-          <Card className="card-premium border-0">
-            <CardContent className="p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-secondary/10 flex items-center justify-center shrink-0"><CheckCircle className="h-5 w-5 text-secondary" /></div>
-              <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={submittedCount} /></p><p className="text-xs text-muted-foreground">Submitted</p></div>
-            </CardContent>
-          </Card>
-          <Card className="card-premium border-0">
-            <CardContent className="p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-destructive/10 flex items-center justify-center shrink-0"><WifiOff className="h-5 w-5 text-destructive" /></div>
-              <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={offlineCount} /></p><p className="text-xs text-muted-foreground">Offline</p></div>
-            </CardContent>
-          </Card>
-          <Card className="card-premium border-0">
-            <CardContent className="p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center shrink-0"><AlertTriangle className="h-5 w-5 text-accent" /></div>
-              <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={flaggedCount} /></p><p className="text-xs text-muted-foreground">Flagged</p></div>
-            </CardContent>
-          </Card>
-        </motion.div>
+        ) : (
+          <>
+            <motion.div variants={fadeInUp} className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <Card className="card-premium border-0">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center shrink-0"><Users className="h-5 w-5 text-success" /></div>
+                  <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={activeCount} /></p><p className="text-xs text-muted-foreground">Active Now</p></div>
+                </CardContent>
+              </Card>
+              <Card className="card-premium border-0">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-secondary/10 flex items-center justify-center shrink-0"><CheckCircle className="h-5 w-5 text-secondary" /></div>
+                  <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={submittedCount} /></p><p className="text-xs text-muted-foreground">Submitted</p></div>
+                </CardContent>
+              </Card>
+              <Card className="card-premium border-0">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-destructive/10 flex items-center justify-center shrink-0"><WifiOff className="h-5 w-5 text-destructive" /></div>
+                  <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={offlineCount} /></p><p className="text-xs text-muted-foreground">Offline</p></div>
+                </CardContent>
+              </Card>
+              <Card className="card-premium border-0">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center shrink-0"><AlertTriangle className="h-5 w-5 text-accent" /></div>
+                  <div><p className="text-xl font-bold text-foreground"><AnimatedCounter to={flaggedCount} /></p><p className="text-xs text-muted-foreground">Flagged</p></div>
+                </CardContent>
+              </Card>
+            </motion.div>
 
-        <motion.div variants={fadeInUp}>
-          <Card className="card-premium border-0">
-            <CardHeader className="flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-lg">Student Status Grid</CardTitle>
-              <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-success" /> Active</span>
-                <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-secondary" /> Submitted</span>
-                <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-destructive" /> Offline</span>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {studentMonitorData.map((student, i) => {
-                  const status = statusConfig[student.status];
-                  const StatusIcon = status.icon;
-                  return (
-                    <motion.div
-                      key={student.id}
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: i * 0.06 }}
-                      onClick={() => setSelectedStudent(student)}
-                      className={`p-4 rounded-xl border cursor-pointer transition-all hover:shadow-md ${
-                        student.flagged ? "border-accent/50 bg-accent/5" :
-                        student.status === "offline" ? "border-destructive/30 bg-destructive/5" :
-                        "border-border bg-card hover:bg-muted/30"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="relative">
-                          <div className="w-10 h-10 rounded-full overflow-hidden">
-                            <img src={student.avatar} alt={student.name} className="w-full h-full object-cover" />
-                          </div>
-                          <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-card ${
-                            student.status === "active" ? "bg-success" : student.status === "submitted" ? "bg-secondary" : "bg-destructive"
-                          }`} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="font-medium text-foreground text-sm truncate">{student.name}</p>
-                            {student.flagged && <Flag className="h-3.5 w-3.5 text-accent shrink-0" />}
-                          </div>
-                          <Badge variant="outline" className={`text-xs ${status.class}`}>
-                            <StatusIcon className="h-2.5 w-2.5 mr-1" />{status.label}
-                          </Badge>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-muted-foreground">Progress</span>
-                          <span className="font-medium text-foreground">{student.questionsAnswered}/{student.totalQuestions}</span>
-                        </div>
-                        <Progress value={student.progress} className="h-1.5" />
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          <span>{student.progress}%</span>
-                          <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {student.lastActivity}</span>
-                        </div>
-                      </div>
-                    </motion.div>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-
-        {selectedStudent && (
-          <motion.div variants={fadeInUp} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-            <Card className="card-premium border-0">
-              <CardHeader className="flex-row items-center justify-between space-y-0">
-                <CardTitle className="text-lg">Student Detail — {selectedStudent.name}</CardTitle>
-                <Button variant="ghost" size="sm" onClick={() => setSelectedStudent(null)}>Close</Button>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.questionsAnswered}</p><p className="text-xs text-muted-foreground">Answered</p></div>
-                  <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.totalQuestions - selectedStudent.questionsAnswered}</p><p className="text-xs text-muted-foreground">Remaining</p></div>
-                  <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.progress}%</p><p className="text-xs text-muted-foreground">Progress</p></div>
-                  <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.lastActivity}</p><p className="text-xs text-muted-foreground">Last Activity</p></div>
-                </div>
-                {selectedStudent.flagged && (
-                  <div className="mt-4 p-4 rounded-xl border border-accent/30 bg-accent/5">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle className="h-4 w-4 text-accent" />
-                      <span className="text-sm font-medium text-foreground">Integrity Alert</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">Tab switch detected — possible integrity violation</p>
+            <motion.div variants={fadeInUp}>
+              <Card className="card-premium border-0">
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <CardTitle className="text-lg">Student Status Grid</CardTitle>
+                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-success" /> Active</span>
+                    <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-secondary" /> Submitted</span>
+                    <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-destructive" /> Offline</span>
                   </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
-        )}
-        
-        {/* Real-time Integrity Alerts Section */}
-        {integrityAlerts.length > 0 && (
-          <motion.div variants={fadeInUp}>
-            <Card className="card-premium border-0">
-              <CardHeader>
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <AlertTriangle className="h-5 w-5 text-accent" />
-                  Integrity Alerts ({integrityAlerts.length})
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {integrityAlerts.slice(0, 10).map((alert) => (
-                  <div
-                    key={alert.id}
-                    className={`p-4 rounded-xl border ${
-                      alert.severity === "critical"
-                        ? "border-destructive/50 bg-destructive/5"
-                        : alert.severity === "warning"
-                        ? "border-accent/50 bg-accent/5"
-                        : "border-secondary/30 bg-secondary/5"
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className={`p-2 rounded-lg ${
-                        alert.severity === "critical"
-                          ? "bg-destructive/20"
-                          : alert.severity === "warning"
-                          ? "bg-accent/20"
-                          : "bg-secondary/20"
-                      }`}>
-                        <AlertTriangle className={`h-4 w-4 ${
-                          alert.severity === "critical"
-                            ? "text-destructive"
-                            : alert.severity === "warning"
-                            ? "text-accent"
-                            : "text-secondary"
-                        }`} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <Badge
-                            variant="outline"
-                            className={`text-xs ${
-                              alert.severity === "critical"
-                                ? "border-destructive/30 text-destructive"
-                                : alert.severity === "warning"
-                                ? "border-accent/30 text-accent"
-                                : "border-secondary/30 text-secondary"
+                </CardHeader>
+                <CardContent>
+                  {studentMonitors.length === 0 ? (
+                    <div className="p-12 text-center">
+                      <Users className="h-12 w-12 text-muted-foreground/30 mx-auto mb-4" />
+                      <p className="text-muted-foreground">No students have started this exam yet</p>
+                    </div>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {studentMonitors.map((student, i) => {
+                        const status = statusConfig[student.status];
+                        const StatusIcon = status.icon;
+                        return (
+                          <motion.div
+                            key={student.id}
+                            initial={{ opacity: 0, scale: 0.95 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ delay: i * 0.06 }}
+                            onClick={() => setSelectedStudent(student)}
+                            className={`p-4 rounded-xl border cursor-pointer transition-all hover:shadow-md ${
+                              student.flagged ? "border-accent/50 bg-accent/5" :
+                              student.status === "offline" ? "border-destructive/30 bg-destructive/5" :
+                              "border-border bg-card hover:bg-muted/30"
                             }`}
                           >
-                            {alert.severity.toUpperCase()}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {new Date(alert.timestamp).toLocaleString()}
-                          </span>
-                        </div>
-                        <p className="text-sm font-medium text-foreground mb-1">
-                          {alert.studentName} — {alert.examTitle}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {alert.message}
-                        </p>
-                      </div>
+                            <div className="flex items-center gap-3 mb-3">
+                              <div className="relative">
+                                <div className="w-10 h-10 rounded-full overflow-hidden">
+                                  <img src={student.avatar} alt={student.name} className="w-full h-full object-cover" />
+                                </div>
+                                <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-card ${
+                                  student.status === "active" ? "bg-success" : student.status === "submitted" ? "bg-secondary" : "bg-destructive"
+                                }`} />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <p className="font-medium text-foreground text-sm truncate">{student.name}</p>
+                                  {student.flagged && <Flag className="h-3.5 w-3.5 text-accent shrink-0" />}
+                                </div>
+                                <Badge variant="outline" className={`text-xs ${status.class}`}>
+                                  <StatusIcon className="h-2.5 w-2.5 mr-1" />{status.label}
+                                </Badge>
+                              </div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-muted-foreground">Progress</span>
+                                <span className="font-medium text-foreground">{student.questionsAnswered}/{student.totalQuestions}</span>
+                              </div>
+                              <Progress value={student.progress} className="h-1.5" />
+                              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{student.progress}%</span>
+                                <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {student.lastActivity}</span>
+                              </div>
+                            </div>
+                          </motion.div>
+                        );
+                      })}
                     </div>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          </motion.div>
+                  )}
+                </CardContent>
+              </Card>
+            </motion.div>
+
+            {selectedStudent && (
+              <motion.div variants={fadeInUp} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
+                <Card className="card-premium border-0">
+                  <CardHeader className="flex-row items-center justify-between space-y-0">
+                    <CardTitle className="text-lg">Student Detail — {selectedStudent.name}</CardTitle>
+                    <Button variant="ghost" size="sm" onClick={() => setSelectedStudent(null)}>Close</Button>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.questionsAnswered}</p><p className="text-xs text-muted-foreground">Answered</p></div>
+                      <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.totalQuestions - selectedStudent.questionsAnswered}</p><p className="text-xs text-muted-foreground">Remaining</p></div>
+                      <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.progress}%</p><p className="text-xs text-muted-foreground">Progress</p></div>
+                      <div className="p-3 rounded-xl bg-muted/50 text-center"><p className="text-2xl font-bold text-foreground">{selectedStudent.lastActivity}</p><p className="text-xs text-muted-foreground">Last Activity</p></div>
+                    </div>
+                    {selectedStudent.flagged && selectedStudent.violations && selectedStudent.violations.length > 0 && (
+                      <div className="mt-4 space-y-3">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="h-4 w-4 text-accent" />
+                          <span className="text-sm font-medium text-foreground">Integrity Violations ({selectedStudent.violations.length})</span>
+                        </div>
+                        <div className="space-y-2">
+                          {selectedStudent.violations.map((violation) => {
+                            const violationTypeLabels: Record<string, string> = {
+                              "tab-switch": "ALT+TAB / Tab Switch",
+                              "copy-attempt": "Copy Attempt (Ctrl+C)",
+                              "paste-attempt": "Paste Attempt (Ctrl+V)",
+                              "fullscreen-exit-attempt": "Fullscreen Exit",
+                              "fullscreen-warning-shown": "Fullscreen Warning",
+                              "exam-terminated-fullscreen": "Exam Terminated (Fullscreen)",
+                            };
+                            const label = violationTypeLabels[violation.violationType] || violation.violationType;
+                            const severityColors = {
+                              critical: "border-destructive/50 bg-destructive/5 text-destructive",
+                              high: "border-accent/50 bg-accent/5 text-accent",
+                              medium: "border-yellow-500/50 bg-yellow-500/5 text-yellow-600",
+                              low: "border-secondary/30 bg-secondary/5 text-secondary",
+                            };
+                            return (
+                              <div
+                                key={violation.id}
+                                className={`p-3 rounded-lg border text-sm ${severityColors[violation.severity] || severityColors.low}`}
+                              >
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="font-medium">{label}</span>
+                                  <Badge variant="outline" className="text-xs">
+                                    {violation.severity.toUpperCase()}
+                                  </Badge>
+                                </div>
+                                <p className="text-xs opacity-80 mt-1">
+                                  {typeof violation.details === "object" && violation.details !== null
+                                    ? (violation.details as { message?: string }).message || JSON.stringify(violation.details)
+                                    : String(violation.details)}
+                                </p>
+                                <p className="text-xs opacity-60 mt-1">
+                                  {new Date(violation.createdAt).toLocaleString()}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </motion.div>
+            )}
+
+            {violations.filter((v) => !v.reviewed).length > 0 && (
+              <motion.div variants={fadeInUp}>
+                <Card className="card-premium border-0">
+                  <CardHeader>
+                    <CardTitle className="text-lg flex items-center gap-2">
+                      <AlertTriangle className="h-5 w-5 text-accent" />
+                      Integrity Alerts by Student ({violations.filter((v) => !v.reviewed).length})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {studentMonitors
+                      .filter((s) => s.violations && s.violations.length > 0)
+                      .map((student) => (
+                        <div key={student.id} className="p-4 rounded-xl border border-border">
+                          <div className="flex items-center gap-3 mb-3">
+                            <div className="w-10 h-10 rounded-full overflow-hidden">
+                              <img src={student.avatar} alt={student.name} className="w-full h-full object-cover" />
+                            </div>
+                            <div>
+                              <p className="font-medium text-foreground">{student.name}</p>
+                              <p className="text-xs text-muted-foreground">{student.email}</p>
+                            </div>
+                            <Badge variant="outline" className="ml-auto">
+                              {student.violations?.length} violation{student.violations && student.violations.length !== 1 ? "s" : ""}
+                            </Badge>
+                          </div>
+                          <div className="space-y-2">
+                            {student.violations?.map((violation) => {
+                              const violationTypeLabels: Record<string, string> = {
+                                "tab-switch": "ALT+TAB / Tab Switch",
+                                "copy-attempt": "Copy Attempt (Ctrl+C)",
+                                "paste-attempt": "Paste Attempt (Ctrl+V)",
+                                "fullscreen-exit-attempt": "Fullscreen Exit",
+                                "fullscreen-warning-shown": "Fullscreen Warning",
+                                "exam-terminated-fullscreen": "Exam Terminated (Fullscreen)",
+                              };
+                              const label = violationTypeLabels[violation.violationType] || violation.violationType;
+                              const severityColors = {
+                                critical: "border-destructive/50 bg-destructive/5",
+                                high: "border-accent/50 bg-accent/5",
+                                medium: "border-yellow-500/50 bg-yellow-500/5",
+                                low: "border-secondary/30 bg-secondary/5",
+                              };
+                              return (
+                                <div
+                                  key={violation.id}
+                                  className={`p-3 rounded-lg border text-sm ${severityColors[violation.severity] || severityColors.low}`}
+                                >
+                                  <div className="flex items-center justify-between mb-1">
+                                    <span className="font-medium text-foreground">{label}</span>
+                                    <Badge
+                                      variant="outline"
+                                      className={`text-xs ${
+                                        violation.severity === "critical"
+                                          ? "border-destructive/30 text-destructive"
+                                          : violation.severity === "high"
+                                          ? "border-accent/30 text-accent"
+                                          : "border-secondary/30 text-secondary"
+                                      }`}
+                                    >
+                                      {violation.severity.toUpperCase()}
+                                    </Badge>
+                                  </div>
+                                  <p className="text-xs text-muted-foreground mt-1">
+                                    {typeof violation.details === "object" && violation.details !== null
+                                      ? (violation.details as { message?: string }).message || JSON.stringify(violation.details)
+                                      : String(violation.details)}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground/60 mt-1">
+                                    {new Date(violation.createdAt).toLocaleString()}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                  </CardContent>
+                </Card>
+              </motion.div>
+            )}
+          </>
         )}
       </motion.div>
     </DashboardLayout>

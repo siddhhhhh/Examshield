@@ -19,11 +19,13 @@ import {
   listAuditLog,
   verifyAuditChain,
   listViolationsForAttempt,
+  postAuditLog,
   getAvailableExams,
   getUpcomingExams,
   getMyAttempts,
   getMyAttemptsForExam,
 } from "../controllers/attempt.controller.js";
+import { getAttemptResult } from "../controllers/grading.controller.js";
 import { saveAnswer, batchSyncAnswers, getAnswersForAttempt } from "../controllers/answer.controller.js";
 import {
   startAttemptParams,
@@ -33,6 +35,7 @@ import {
   connectionEventBody,
   saveAnswerBody,
   batchSyncBody,
+  postAuditLogBody,
 } from "../validators/attempt.validators.js";
 
 const router = express.Router();
@@ -49,6 +52,8 @@ router.get("/exam/:examId/my-attempts", verifyJWT, getMyAttemptsForExam);
 router.post("/:examId/start", verifyJWT, serverTime, startAttemptParams, validateRequest, startAttempt);
 
 // ── Attempt-scoped routes (attemptId) ──────────────────────────────────
+// More specific routes must come before generic :attemptId route
+router.get("/:attemptId/result", verifyJWT, attemptIdParam, validateRequest, attemptOwnership, getAttemptResult);
 router.get("/:attemptId", verifyJWT, attemptIdParam, validateRequest, attemptOwnership, getAttempt);
 router.post("/:attemptId/submit", verifyJWT, serverTime, attemptIdParam, validateRequest, attemptOwnership, submitAttempt);
 
@@ -59,6 +64,7 @@ router.get("/:attemptId/questions", verifyJWT, attemptOwnership, getQuestionsFor
 router.get("/:attemptId/remaining-time", verifyJWT, attemptOwnership, getRemainingTime);
 router.post("/:attemptId/connection-event", verifyJWT, attemptOwnership, connectionEventBody, validateRequest, reportConnectionEvent);
 router.get("/:attemptId/audit", verifyJWT, attemptOwnership, listAuditLog);
+router.post("/:attemptId/audit", verifyJWT, attemptOwnership, attemptIdParam, postAuditLogBody, validateRequest, postAuditLog);
 router.get("/:attemptId/verify-audit", verifyJWT, attemptOwnership, verifyAuditChain);
 router.get("/:attemptId/violations", verifyJWT, attemptOwnership, listViolationsForAttempt);
 

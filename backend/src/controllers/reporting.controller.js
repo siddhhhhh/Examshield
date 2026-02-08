@@ -263,3 +263,46 @@ export const generateExamSummaryEndpoint = asyncHandler(async (req, res) => {
   const summary = await generateExamSummary(examId, targetAttemptId);
   res.status(200).json(new ApiResponse(200, summary, 'Summary generated successfully'));
 });
+
+/** GET /api/v1/exams/:examId/attempts - Get all attempts for an exam (for monitoring) */
+export const getExamAttempts = asyncHandler(async (req, res) => {
+  const { examId } = req.params;
+  const exam = await prisma.exam.findUnique({ where: { id: examId } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (!canAccessExam(exam, req.user.id, req.user.role)) throw new ApiError(403, 'Forbidden');
+
+  const attempts = await prisma.examAttempt.findMany({
+    where: { examId },
+    include: {
+      student: { select: { id: true, firstName: true, lastName: true, email: true } },
+      _count: {
+        select: {
+          answers: true,
+          violations: true,
+          connections: true,
+        },
+      },
+    },
+    orderBy: { serverStartTime: 'desc' },
+  });
+
+  const list = attempts.map((a) => ({
+    attemptId: a.id,
+    studentId: a.studentId,
+    student: a.student,
+    attemptNumber: a.attemptNumber,
+    status: a.status,
+    serverStartTime: a.serverStartTime,
+    serverSubmitTime: a.serverSubmitTime,
+    lastCheckpointTime: a.lastCheckpointTime,
+    score: toNum(a.score),
+    maxScore: toNum(a.maxScore),
+    percentage: toNum(a.percentage),
+    questionsAnswered: a._count.answers,
+    violationCount: a._count.violations,
+    connectionIssues: a._count.connections,
+    tamperDetected: a.tamperDetected,
+  }));
+
+  res.status(200).json(new ApiResponse(200, list, 'Success'));
+});

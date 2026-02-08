@@ -36,7 +36,6 @@ function difficultyLabel(level: number | null): "easy" | "medium" | "hard" {
 const ExamBuilder = () => {
   const navigate = useNavigate();
   const accessToken = useAppSelector((s) => s.auth.accessToken);
-  const { questions: mockQuestions } = useAppSelector((s) => s.data);
 
   const [currentStep, setCurrentStep] = useState(1);
   const [formData, setFormData] = useState({
@@ -111,21 +110,13 @@ const ExamBuilder = () => {
     hard: "bg-destructive/10 text-destructive border-destructive/30",
   };
 
-  const allQuestions: { id: string; text: string; difficulty: "easy" | "medium" | "hard"; type: string; points: number }[] = accessToken
-    ? apiQuestions.map((q) => ({
-        id: q.id,
-        text: q.questionText,
-        difficulty: difficultyLabel(q.difficultyLevel),
-        type: q.questionType,
-        points: Number(q.points),
-      }))
-    : mockQuestions.map((q) => ({
-        id: q.id,
-        text: q.text,
-        difficulty: q.difficulty,
-        type: q.type,
-        points: q.points,
-      }));
+  const allQuestions: { id: string; text: string; difficulty: "easy" | "medium" | "hard"; type: string; points: number }[] = apiQuestions.map((q) => ({
+    id: q.id,
+    text: q.questionText,
+    difficulty: difficultyLabel(q.difficultyLevel),
+    type: q.questionType,
+    points: Number(q.points),
+  }));
 
   const difficultyCount = {
     easy: allQuestions.filter((q) => formData.selectedQuestions.includes(q.id) && q.difficulty === "easy").length,
@@ -160,11 +151,19 @@ const ExamBuilder = () => {
           created.id,
           formData.selectedQuestions.map((questionId, i) => ({ questionId, orderIndex: i }))
         );
+        // Auto-publish exam after questions are attached
+        await api.updateExam(accessToken, created.id, { isPublished: true });
+        toast({
+          title: "Exam created and published",
+          description: `"${created.title}" with ${totalSelected} question${totalSelected !== 1 ? "s" : ""} has been created and published. Students can now see it.`,
+        });
+      } else {
+        toast({
+          title: "Exam created (not published)",
+          description: `"${created.title}" has been created. Add questions and publish it for students to see it.`,
+          variant: "default",
+        });
       }
-      toast({
-        title: "Exam created",
-        description: `"${created.title}" with ${totalSelected} question${totalSelected !== 1 ? "s" : ""} has been created.`,
-      });
       navigate("/instructor/exams");
     } catch (e) {
       toast({

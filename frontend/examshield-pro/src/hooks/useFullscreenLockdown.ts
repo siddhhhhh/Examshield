@@ -20,11 +20,13 @@ import {
   isMobileDevice,
 } from '@/utils/fullscreenUtils';
 import { generateEventHash } from '@/lib/examUtils';
+import { saveAndSyncAuditLog } from '@/lib/auditLogSync';
 
 interface UseFullscreenLockdownProps {
   attemptId: string;
   studentId: string;
   enabled: boolean;
+  backendAttemptId?: string | null;
   onWarningRequired: () => void;
   onAutoSubmitRequired: () => void;
   onFullscreenChange?: (isActive: boolean) => void;
@@ -34,51 +36,75 @@ export const useFullscreenLockdown = ({
   attemptId,
   studentId,
   enabled,
+  backendAttemptId,
   onWarningRequired,
   onAutoSubmitRequired,
   onFullscreenChange,
 }: UseFullscreenLockdownProps) => {
   const dispatch = useAppDispatch();
   const { fullscreenState, examStatus } = useAppSelector((s) => s.exam);
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
   const isProcessingRef = useRef(false);
   const lastCheckRef = useRef<boolean>(false);
 
   /**
    * Log audit event for fullscreen actions
+   * Sends to backend for immutable audit trail
    */
   const logFullscreenEvent = useCallback(
-    (
+    async (
       type:
         | 'fullscreen-requested'
         | 'fullscreen-entered'
         | 'fullscreen-exit-attempt'
         | 'fullscreen-warning-shown'
         | 'exam-terminated-fullscreen',
-      details: string
+      details: string,
+      backendAttemptId?: string | null
     ) => {
-      const timestamp = new Date().toISOString();
-      const eventData = `${attemptId}-${studentId}-${type}-${timestamp}-${details}`;
+      const clientTimestamp = new Date().toISOString();
+      const eventData = `${attemptId}-${studentId}-${type}-${clientTimestamp}-${details}`;
       const hash = generateEventHash(eventData);
 
+      // Map to backend event types (use underscores for consistency)
+      const backendEventType = type === 'fullscreen-requested' ? 'fullscreen_requested' :
+        type === 'fullscreen-entered' ? 'fullscreen_entered' :
+        type === 'fullscreen-exit-attempt' ? 'fullscreen_exit_attempt' :
+        type === 'fullscreen-warning-shown' ? 'fullscreen_warning_shown' :
+        'exam_terminated';
+
+      // Add to Redux for local state
       dispatch(
         addAuditEvent({
           id: crypto.randomUUID(),
           attemptId,
           studentId,
           type,
-          timestamp,
+          timestamp: clientTimestamp,
           details,
           hash,
         })
       );
+
+      // Send to backend for immutable audit trail (with offline support)
+      const effectiveBackendAttemptId = backendAttemptId || (typeof backendAttemptId === "string" ? backendAttemptId : null);
+      if (effectiveBackendAttemptId) {
+        await saveAndSyncAuditLog(
+          accessToken && typeof accessToken === "string" ? accessToken : null,
+          effectiveBackendAttemptId,
+          backendEventType,
+          { message: details, exitAttempts: fullscreenState.exitAttempts },
+          clientTimestamp
+        );
+      }
     },
-    [attemptId, studentId, dispatch]
+    [attemptId, studentId, dispatch, accessToken, fullscreenState.exitAttempts, backendAttemptId]
   );
 
   /**
    * Handle fullscreen exit detection
    */
-  const handleFullscreenExit = useCallback(() => {
+  const handleFullscreenExit = useCallback(async () => {
     if (isProcessingRef.current || !enabled || examStatus !== 'in-progress') {
       return;
     }
@@ -91,9 +117,10 @@ export const useFullscreenLockdown = ({
     const timestamp = new Date().toISOString();
 
     // Log the exit attempt with detailed context
-    logFullscreenEvent(
+    await logFullscreenEvent(
       'fullscreen-exit-attempt',
-      `Fullscreen exit detected at ${timestamp}. Violation #${newExitAttempts}. Method: User exited fullscreen (ESC key, browser controls, or window action). ${newExitAttempts === 1 ? 'First warning will be issued.' : 'Exam will be terminated.'}`
+      `Fullscreen exit detected at ${timestamp}. Violation #${newExitAttempts}. Method: User exited fullscreen (ESC key, browser controls, or window action). ${newExitAttempts === 1 ? 'First warning will be issued.' : 'Exam will be terminated.'}`,
+      backendAttemptId
     );
 
     console.warn(`[ExamShield] Fullscreen exit attempt #${newExitAttempts} detected at ${timestamp}`);
@@ -105,9 +132,10 @@ export const useFullscreenLockdown = ({
     }
     // Second or subsequent exit - auto-submit
     else if (newExitAttempts >= 2) {
-      logFullscreenEvent(
+      await logFullscreenEvent(
         'exam-terminated-fullscreen',
-        `Exam termination initiated at ${timestamp}. Total violations: ${newExitAttempts}. Reason: Multiple fullscreen exit attempts exceeded allowed limit (1 warning, then termination). Auto-submit in progress.`
+        `Exam termination initiated at ${timestamp}. Total violations: ${newExitAttempts}. Reason: Multiple fullscreen exit attempts exceeded allowed limit (1 warning, then termination). Auto-submit in progress.`,
+        backendAttemptId
       );
       onAutoSubmitRequired();
     }
@@ -200,9 +228,10 @@ export const useFullscreenLockdown = ({
       if (key === 'F12') {
         e.preventDefault();
         console.warn('[ExamShield] F12 DevTools shortcut blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked DevTools access attempt (F12)'
+          'Blocked DevTools access attempt (F12)',
+          backendAttemptId
         );
         return;
       }
@@ -211,9 +240,10 @@ export const useFullscreenLockdown = ({
       if (ctrl && shift && key.toLowerCase() === 'i') {
         e.preventDefault();
         console.warn('[ExamShield] Ctrl+Shift+I DevTools shortcut blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked DevTools access attempt (Ctrl+Shift+I)'
+          'Blocked DevTools access attempt (Ctrl+Shift+I)',
+          backendAttemptId
         );
         return;
       }
@@ -222,9 +252,10 @@ export const useFullscreenLockdown = ({
       if (ctrl && shift && key.toLowerCase() === 'j') {
         e.preventDefault();
         console.warn('[ExamShield] Ctrl+Shift+J DevTools shortcut blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked DevTools access attempt (Ctrl+Shift+J)'
+          'Blocked DevTools access attempt (Ctrl+Shift+J)',
+          backendAttemptId
         );
         return;
       }
@@ -233,9 +264,10 @@ export const useFullscreenLockdown = ({
       if (ctrl && shift && key.toLowerCase() === 'c') {
         e.preventDefault();
         console.warn('[ExamShield] Ctrl+Shift+C DevTools shortcut blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked DevTools access attempt (Ctrl+Shift+C)'
+          'Blocked DevTools access attempt (Ctrl+Shift+C)',
+          backendAttemptId
         );
         return;
       }
@@ -265,9 +297,10 @@ export const useFullscreenLockdown = ({
       if (ctrl && key === 'Tab' && !shift) {
         e.preventDefault();
         console.warn('[ExamShield] Ctrl+Tab tab switching blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked tab switching attempt (Ctrl+Tab)'
+          'Blocked tab switching attempt (Ctrl+Tab)',
+          backendAttemptId
         );
         return;
       }
@@ -276,9 +309,10 @@ export const useFullscreenLockdown = ({
       if (ctrl && shift && key === 'Tab') {
         e.preventDefault();
         console.warn('[ExamShield] Ctrl+Shift+Tab tab switching blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked tab switching attempt (Ctrl+Shift+Tab)'
+          'Blocked tab switching attempt (Ctrl+Shift+Tab)',
+          backendAttemptId
         );
         return;
       }
@@ -287,9 +321,10 @@ export const useFullscreenLockdown = ({
       if (alt && key === 'Tab') {
         e.preventDefault();
         console.warn('[ExamShield] Alt+Tab window switching blocked');
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          'Blocked window switching attempt (Alt+Tab)'
+          'Blocked window switching attempt (Alt+Tab)',
+          backendAttemptId
         );
         return;
       }
@@ -357,13 +392,14 @@ export const useFullscreenLockdown = ({
         const timestamp = new Date().toISOString();
         console.warn(`[ExamShield] Tab/Window switch detected at ${timestamp}`);
         
-        logFullscreenEvent(
+        void logFullscreenEvent(
           'fullscreen-exit-attempt',
-          `Tab switched or window minimized detected at ${timestamp}. User attention diverted from exam.`
+          `Tab switched or window minimized detected at ${timestamp}. User attention diverted from exam.`,
+          backendAttemptId
         );
 
         // Treat as a fullscreen exit attempt
-        handleFullscreenExit();
+        void handleFullscreenExit();
       }
     };
 
@@ -386,13 +422,14 @@ export const useFullscreenLockdown = ({
       const timestamp = new Date().toISOString();
       console.warn(`[ExamShield] Window focus lost at ${timestamp}`);
       
-      logFullscreenEvent(
+      void logFullscreenEvent(
         'fullscreen-exit-attempt',
-        `Window focus lost at ${timestamp}. Possible user switching, Alt+Tab, or other application activated.`
+        `Window focus lost at ${timestamp}. Possible user switching, Alt+Tab, or other application activated.`,
+        backendAttemptId
       );
 
       // Treat as a fullscreen exit attempt
-      handleFullscreenExit();
+      void handleFullscreenExit();
     };
 
     window.addEventListener('blur', handleBlur);

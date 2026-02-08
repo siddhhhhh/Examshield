@@ -7,8 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
-  Search, Clock, BookOpen, Calendar, Play, CheckCircle,
-  AlertCircle, ArrowRight, FileText, Loader2,
+  Search, Clock, BookOpen, Calendar, CheckCircle,
+  ArrowRight, FileText, Loader2,
 } from "lucide-react";
 import { useAppSelector, useAppDispatch } from "@/hooks/useAppDispatch";
 import { useNavigate } from "react-router-dom";
@@ -20,12 +20,10 @@ import type { Exam, ExamAttempt } from "@/data/mockData";
 
 /** Map GET /exams list item (role-aware: student gets available+upcoming+ended) to Exam */
 function listItemToExam(e: api.ListExamItem): Exam {
-  const status =
-    e.inProgressAttemptId
-      ? "in-progress"
-      : e.listType === "ended"
-        ? "archived"
-        : "upcoming";
+  // Check if student has completed this exam
+  const isCompleted = (e.completedAttempts ?? 0) > 0;
+  // Never show in-progress status - max 1 attempt per exam
+  const status = isCompleted ? "completed" : e.listType === "ended" ? "archived" : "upcoming";
   return {
     id: e.id,
     title: e.title,
@@ -100,6 +98,15 @@ const StudentExams = () => {
     else setLoading(false);
   }, [user?.role, fetchExams]);
 
+  // Refresh data when navigating back from exam completion
+  useEffect(() => {
+    const handleFocus = () => {
+      if (user?.role === "student") void fetchExams();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [user?.role, fetchExams]);
+
   const studentAttempts = examAttempts.filter((a) => a.studentId === user?.id);
   const completedExamIds = studentAttempts.map((a) => a.examId);
 
@@ -108,20 +115,17 @@ const StudentExams = () => {
       exam.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       exam.courseCode.toLowerCase().includes(searchQuery.toLowerCase());
     if (activeTab === "all") return matchesSearch;
-    if (activeTab === "upcoming") return matchesSearch && exam.status === "upcoming";
-    if (activeTab === "in-progress") return matchesSearch && exam.status === "in-progress";
+    if (activeTab === "upcoming") return matchesSearch && exam.status === "upcoming" && !completedExamIds.includes(exam.id);
+    if (activeTab === "in-progress") return false; // No in-progress exams allowed
     if (activeTab === "completed") return matchesSearch && completedExamIds.includes(exam.id);
     return matchesSearch;
   });
 
   const statusConfig = {
-    "in-progress": { label: "In Progress", class: "bg-accent/15 text-accent border-accent/30", icon: Play },
     upcoming: { label: "Upcoming", class: "bg-secondary/10 text-secondary border-secondary/30", icon: Calendar },
     completed: { label: "Completed", class: "bg-success/10 text-success border-success/30", icon: CheckCircle },
     archived: { label: "Archived", class: "bg-muted text-muted-foreground border-border", icon: FileText },
   };
-
-  const inProgressExam = exams.find((e) => e.status === "in-progress");
 
   return (
     <DashboardLayout>
@@ -144,35 +148,11 @@ const StudentExams = () => {
           </div>
         </motion.div>
 
-        {inProgressExam && (
-          <motion.div
-            variants={fadeInUp}
-            className="bg-accent/10 border border-accent/30 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent/20 flex items-center justify-center">
-                <AlertCircle className="h-5 w-5 text-accent" />
-              </div>
-              <div>
-                <p className="font-semibold text-foreground">Exam in Progress</p>
-                <p className="text-sm text-muted-foreground">{inProgressExam.title} — Resume before time expires</p>
-              </div>
-            </div>
-            <Button
-              className="gradient-primary text-primary-foreground border-0 animate-pulse-glow shrink-0"
-              onClick={() => navigateToExam(inProgressExam.id)}
-            >
-              <Play className="h-4 w-4 mr-2" /> Resume Now
-            </Button>
-          </motion.div>
-        )}
-
         <motion.div variants={fadeInUp}>
           <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList className="bg-muted/60 h-11">
               <TabsTrigger value="all" className="data-[state=active]:bg-card">All Exams</TabsTrigger>
               <TabsTrigger value="upcoming" className="data-[state=active]:bg-card">Upcoming</TabsTrigger>
-              <TabsTrigger value="in-progress" className="data-[state=active]:bg-card">In Progress</TabsTrigger>
               <TabsTrigger value="completed" className="data-[state=active]:bg-card">Completed</TabsTrigger>
             </TabsList>
 
@@ -201,8 +181,13 @@ const StudentExams = () => {
               ) : (
                 <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {filteredExams.map((exam, i) => {
-                    const status = statusConfig[exam.status] || statusConfig.archived;
                     const attempt = studentAttempts.find((a) => a.examId === exam.id);
+                    const isCompleted = completedExamIds.includes(exam.id);
+                    const status = isCompleted 
+                      ? statusConfig.completed 
+                      : exam.status === "upcoming" 
+                        ? statusConfig.upcoming 
+                        : statusConfig.archived;
                     const StatusIcon = status.icon;
 
                     return (
@@ -219,7 +204,6 @@ const StudentExams = () => {
                                 <StatusIcon className="h-3 w-3 mr-1" />
                                 {status.label}
                               </Badge>
-                              <span className="text-xs text-muted-foreground font-mono">{exam.courseCode}</span>
                             </div>
                             <CardTitle className="text-base mt-2">{exam.title}</CardTitle>
                           </CardHeader>
@@ -243,7 +227,7 @@ const StudentExams = () => {
                               })}
                             </div>
 
-                            {attempt && (
+                            {attempt && attempt.totalScore > 0 && (
                               <div className="bg-success/10 rounded-lg p-3 mb-3">
                                 <div className="flex items-center justify-between">
                                   <span className="text-sm font-medium text-success">Score: {attempt.score}/{attempt.totalScore}</span>
@@ -253,17 +237,13 @@ const StudentExams = () => {
                             )}
 
                             <div className="mt-auto pt-2">
-                              {exam.status === "in-progress" ? (
-                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigateToExam(exam.id)}>
-                                  <Play className="h-4 w-4 mr-2" /> Resume Exam
-                                </Button>
-                              ) : exam.status === "upcoming" ? (
-                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigateToExam(exam.id)}>
-                                  Start Exam <ArrowRight className="h-4 w-4 ml-2" />
-                                </Button>
-                              ) : attempt ? (
+                              {isCompleted ? (
                                 <Button variant="outline" className="w-full" onClick={() => navigate(`/student/results?exam=${exam.id}`)}>
                                   View Results <ArrowRight className="h-4 w-4 ml-2" />
+                                </Button>
+                              ) : exam.status === "upcoming" && !isCompleted ? (
+                                <Button className="w-full gradient-primary text-primary-foreground border-0" onClick={() => navigateToExam(exam.id)}>
+                                  Start Exam <ArrowRight className="h-4 w-4 ml-2" />
                                 </Button>
                               ) : (
                                 <Button variant="outline" className="w-full" disabled>Archived</Button>

@@ -34,6 +34,8 @@ const formatFileSize = (bytes: number) => {
   return `${(bytes / 1048576).toFixed(1)} MB`;
 };
 
+// NOTE: This is a demo/mock feature. There is no backend API for course materials yet.
+// All data is stored in Redux state only and will be lost on page refresh.
 const CourseMaterials = () => {
   const dispatch = useAppDispatch();
   const { courseMaterials } = useAppSelector((s) => s.data);

@@ -19,6 +19,8 @@ import {
   addConnectionLog,
   type StoredAnswer,
 } from "@/lib/indexedDb";
+import { syncPendingAuditLogs } from "@/lib/auditLogSync";
+import { useAppSelector } from "@/hooks/useAppDispatch";
 
 interface UseOfflineSyncOptions {
   attemptId: string;
@@ -32,6 +34,7 @@ export function useOfflineSync({ attemptId, studentId }: UseOfflineSyncOptions) 
   const [isHydrated, setIsHydrated] = useState(false);
   const [hydratedAnswers, setHydratedAnswers] = useState<Record<string, string | number>>({});
   const isSyncingRef = useRef(false);
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
 
   // ── Online/Offline Detection + Connection Logging ─────────
   useEffect(() => {
@@ -140,6 +143,20 @@ export function useOfflineSync({ attemptId, studentId }: UseOfflineSyncOptions) 
       return () => clearTimeout(timer);
     }
   }, [isOnline, pendingSync, doSync]);
+
+  // ── Sync audit logs when connection is restored ───────────
+  useEffect(() => {
+    if (isOnline && accessToken) {
+      void syncPendingAuditLogs(accessToken);
+    }
+  }, [isOnline, accessToken]);
+
+  // ── Sync audit logs when connection is restored ───────────
+  useEffect(() => {
+    if (isOnline && accessToken.current) {
+      void syncPendingAuditLogs(accessToken.current);
+    }
+  }, [isOnline]);
 
   return {
     isOnline,

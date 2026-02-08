@@ -44,12 +44,22 @@ export interface ExamState {
   questions?: any[]; // Store questions array for restoration
 }
 
+export interface OfflineAuditLog {
+  id: string;
+  attemptId: string;
+  eventType: string;
+  eventData: Record<string, unknown>;
+  clientTimestamp: number;
+  status: "pending" | "synced";
+}
+
 // ── Constants ───────────────────────────────────────────────
 const DB_NAME = "ExamShieldDB";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const ANSWERS_STORE = "answers";
 const LOGS_STORE = "connectionLogs";
 const EXAM_STATE_STORE = "examState";
+const AUDIT_LOGS_STORE = "auditLogs";
 
 // ── Singleton DB Instance ───────────────────────────────────
 let dbPromise: Promise<IDBPDatabase> | null = null;
@@ -74,6 +84,12 @@ function getDb(): Promise<IDBPDatabase> {
         // v3: Create the "examState" store for timer persistence
         if (!db.objectStoreNames.contains(EXAM_STATE_STORE)) {
           db.createObjectStore(EXAM_STATE_STORE, { keyPath: "attemptId" });
+        }
+        // v4: Create the "auditLogs" store for offline audit log storage
+        if (!db.objectStoreNames.contains(AUDIT_LOGS_STORE)) {
+          const auditStore = db.createObjectStore(AUDIT_LOGS_STORE, { keyPath: "id" });
+          auditStore.createIndex("by-attempt", "attemptId");
+          auditStore.createIndex("by-status", "status");
         }
       },
     });
@@ -233,4 +249,67 @@ export async function getExamState(attemptId: string): Promise<ExamState | undef
 export async function clearExamState(attemptId: string): Promise<void> {
   const db = await getDb();
   await db.delete(EXAM_STATE_STORE, attemptId);
+}
+
+// ── Offline Audit Logs ───────────────────────────────────────
+
+/**
+ * Save an audit log to IndexedDB (for offline storage).
+ */
+export async function saveAuditLog(log: OfflineAuditLog): Promise<void> {
+  const db = await getDb();
+  await db.put(AUDIT_LOGS_STORE, log);
+}
+
+/**
+ * Get all pending audit logs for an attempt.
+ */
+export async function getPendingAuditLogs(attemptId: string): Promise<OfflineAuditLog[]> {
+  const db = await getDb();
+  const logs = await db.getAllFromIndex(AUDIT_LOGS_STORE, "by-attempt", attemptId);
+  return logs.filter((log) => log.status === "pending");
+}
+
+/**
+ * Get all pending audit logs (across all attempts).
+ */
+export async function getAllPendingAuditLogs(): Promise<OfflineAuditLog[]> {
+  const db = await getDb();
+  return db.getAllFromIndex(AUDIT_LOGS_STORE, "by-status", "pending");
+}
+
+/**
+ * Mark audit logs as synced.
+ */
+export async function markAuditLogsSynced(logIds: string[]): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(AUDIT_LOGS_STORE, "readwrite");
+  const store = tx.objectStore(AUDIT_LOGS_STORE);
+  
+  for (const id of logIds) {
+    const log = await store.get(id);
+    if (log) {
+      await store.put({ ...log, status: "synced" });
+    }
+  }
+  
+  await tx.done;
+}
+
+/**
+ * Clear all audit logs for an attempt.
+ */
+export async function clearAuditLogs(attemptId: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(AUDIT_LOGS_STORE, "readwrite");
+  const store = tx.objectStore(AUDIT_LOGS_STORE);
+  const index = store.index("by-attempt");
+  let cursor = await index.openCursor(attemptId);
+
+  while (cursor) {
+    await cursor.delete();
+    cursor = await cursor.continue();
+  }
+
+  await tx.done;
 }

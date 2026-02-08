@@ -62,3 +62,9 @@ export const reviewViolationBody = [
   body('actionTaken').optional().isString().trim().isLength({ max: 500 }),
   body('notes').optional().isString().trim().isLength({ max: 2000 }),
 ];
+
+export const postAuditLogBody = [
+  body('eventType').isString().notEmpty().withMessage('eventType is required'),
+  body('eventData').optional(),
+  body('clientTimestamp').optional().isISO8601().withMessage('clientTimestamp must be ISO 8601 date'),
+];

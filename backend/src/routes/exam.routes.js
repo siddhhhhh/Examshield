@@ -18,7 +18,9 @@ import {
   getExamAnalytics,
   getExamSummaryEndpoint,
   generateExamSummaryEndpoint,
+  getExamAttempts,
 } from '../controllers/reporting.controller.js';
+import { listViolationsForExam } from '../controllers/violation.controller.js';
 
 const router = Router();
 
@@ -45,13 +47,12 @@ router.post('/:examId/accommodations/assign', assignTimeExtension);
 router.get('/:examId/statistics', getExamStatistics);
 router.get('/:examId/question-statistics', getQuestionStatistics);
 router.get('/:examId/scores', getExamScores);
+router.get('/:examId/attempts', getExamAttempts);
 router.get('/:examId/analytics', getExamAnalytics);
 router.get('/:examId/summary', getExamSummaryEndpoint);
 router.post('/:examId/summary/generate', generateExamSummaryEndpoint);
+router.get('/:examId/violations', listViolationsForExam);
 
-// Generic routes come last
-router.get('/:id', getExam);
-router.patch('/:id', updateExam);
-router.delete('/:id', deleteExam);
+// Generic routes come last (already defined above, so remove duplicates)
 
 export default router;

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useCallback } from "react";
-import { useAppDispatch } from "@/hooks/useAppDispatch";
+import { useAppDispatch, useAppSelector } from "@/hooks/useAppDispatch";
 import { addAuditEvent } from "@/store/slices/dataSlice";
 import { generateEventHash } from "@/lib/examUtils";
+import { saveAndSyncAuditLog } from "@/lib/auditLogSync";
 
 interface ProctoringStats {
   tabSwitches: number;
@@ -13,31 +14,51 @@ interface UseExamProctorOptions {
   attemptId: string;
   studentId: string;
   enabled: boolean;
+  backendAttemptId?: string | null;
 }
 
 /**
  * Detects tab-switches (alt-tab / visibility change), copy (Ctrl+C) and paste (Ctrl+V)
  * attempts during an active exam and logs them as audit events.
+ * Sends events to backend for immutable audit trail.
  */
-export function useExamProctor({ attemptId, studentId, enabled }: UseExamProctorOptions) {
+export function useExamProctor({ attemptId, studentId, enabled, backendAttemptId }: UseExamProctorOptions) {
   const dispatch = useAppDispatch();
+  const accessToken = useAppSelector((s) => s.auth.accessToken);
   const stats = useRef<ProctoringStats>({ tabSwitches: 0, copyAttempts: 0, pasteAttempts: 0 });
 
   const logEvent = useCallback(
-    (type: "tab-switch" | "copy-attempt" | "paste-attempt", details: string) => {
+    async (type: "tab-switch" | "copy-attempt" | "paste-attempt", details: string) => {
+      const clientTimestamp = new Date().toISOString();
+      
+      // Map to backend event types (use underscores for consistency with AuditLogs display)
+      const backendEventType = type === "tab-switch" ? "tab_switch" : type === "copy-attempt" ? "copy_detected" : "paste_detected";
+      
+      // Add to Redux for local state
       dispatch(
         addAuditEvent({
           id: crypto.randomUUID(),
           attemptId,
           studentId,
           type,
-          timestamp: new Date().toISOString(),
+          timestamp: clientTimestamp,
           details,
           hash: generateEventHash(`${type}-${attemptId}-${Date.now()}`),
         })
       );
+
+      // Send to backend for immutable audit trail (with offline support)
+      if (backendAttemptId) {
+        await saveAndSyncAuditLog(
+          accessToken && typeof accessToken === "string" ? accessToken : null,
+          backendAttemptId,
+          backendEventType,
+          { message: details, occurrence: stats.current[type === "tab-switch" ? "tabSwitches" : type === "copy-attempt" ? "copyAttempts" : "pasteAttempts"] },
+          clientTimestamp
+        );
+      }
     },
-    [dispatch, attemptId, studentId]
+    [dispatch, attemptId, studentId, accessToken, backendAttemptId]
   );
 
   // ── Tab switch / alt-tab detection ──────────────────────────
@@ -45,9 +66,9 @@ export function useExamProctor({ attemptId, studentId, enabled }: UseExamProctor
     if (!enabled) return;
 
     const handleVisibilityChange = () => {
-      if (document.hidden) {
+      if (document.hidden && enabled) {
         stats.current.tabSwitches += 1;
-        logEvent(
+        void logEvent(
           "tab-switch",
           `Student switched away from exam tab (occurrence #${stats.current.tabSwitches})`
         );
@@ -56,11 +77,13 @@ export function useExamProctor({ attemptId, studentId, enabled }: UseExamProctor
 
     const handleBlur = () => {
       // Catches alt-tab even when visibility API doesn't fire
-      stats.current.tabSwitches += 1;
-      logEvent(
-        "tab-switch",
-        `Window lost focus — possible alt-tab (occurrence #${stats.current.tabSwitches})`
-      );
+      if (enabled) {
+        stats.current.tabSwitches += 1;
+        void logEvent(
+          "tab-switch",
+          `Window lost focus — possible alt-tab (occurrence #${stats.current.tabSwitches})`
+        );
+      }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -78,19 +101,19 @@ export function useExamProctor({ attemptId, studentId, enabled }: UseExamProctor
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ctrl+C or Cmd+C
-      if ((e.ctrlKey || e.metaKey) && e.key === "c") {
+      if ((e.ctrlKey || e.metaKey) && e.key === "c" && enabled) {
         e.preventDefault();
         stats.current.copyAttempts += 1;
-        logEvent(
+        void logEvent(
           "copy-attempt",
           `Copy attempt blocked (Ctrl/Cmd+C) — occurrence #${stats.current.copyAttempts}`
         );
       }
       // Ctrl+V or Cmd+V
-      if ((e.ctrlKey || e.metaKey) && e.key === "v") {
+      if ((e.ctrlKey || e.metaKey) && e.key === "v" && enabled) {
         e.preventDefault();
         stats.current.pasteAttempts += 1;
-        logEvent(
+        void logEvent(
           "paste-attempt",
           `Paste attempt blocked (Ctrl/Cmd+V) — occurrence #${stats.current.pasteAttempts}`
         );

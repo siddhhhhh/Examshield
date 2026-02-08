@@ -23,7 +23,7 @@ import {
   Video, ShieldCheck, ShieldAlert,
 } from "lucide-react";
 import { questionSlide } from "@/lib/animations";
-import { seededShuffle, autoGradeAttempt, generateEventHash } from "@/lib/examUtils";
+import { seededShuffle, autoGradeAttempt } from "@/lib/examUtils";
 import { FullscreenConfirmModal } from "@/components/shared/FullscreenConfirmModal";
 import { FullscreenExitWarningModal } from "@/components/shared/FullscreenExitWarningModal";
 import { FullscreenStatusIndicator } from "@/components/shared/FullscreenStatusIndicator";
@@ -70,7 +70,6 @@ function attemptToExam(attempt: attemptsApi.ApiAttempt): Exam {
     status: "in-progress",
     date: attempt.serverStartTime,
     instructorId: "",
-    courseCode: "",
     startTime: exam?.startTime,
     endTime: exam?.endTime,
   };
@@ -106,10 +105,12 @@ const TakeExam = () => {
   const effectiveAttemptId = backendAttemptId ?? attemptId;
 
   // ── Tamper detection (tab-switch, copy/paste) ─────────────
+  // Only enable proctoring when we have a backend attempt ID (real exam started)
   useExamProctor({
     attemptId: effectiveAttemptId,
     studentId: user?.id || "anonymous",
-    enabled: proctoringReady && fullscreenReady && examStatus === "in-progress",
+    enabled: proctoringReady && fullscreenReady && examStatus === "in-progress" && !!backendAttemptId,
+    backendAttemptId: backendAttemptId,
   });
 
   // ── Audio/Video proctoring ────────────────────────────────
@@ -132,11 +133,12 @@ const TakeExam = () => {
     exitAttempts,
     warningShown,
     isMobile,
-    logFullscreenEvent,
+    logFullscreenEvent: logFullscreenEventBase,
   } = useFullscreenLockdown({
     attemptId,
     studentId: user?.id || "anonymous",
-    enabled: fullscreenReady && examStatus === "in-progress",
+    enabled: fullscreenReady && examStatus === "in-progress" && !!backendAttemptId,
+    backendAttemptId: backendAttemptId,
     onWarningRequired: () => {
       setShowFullscreenWarning(true);
     },
@@ -185,74 +187,52 @@ const TakeExam = () => {
     studentId: user?.id || "anonymous",
   });
 
-  // ── API: resume in-progress or prepare pre-start ─────────
+  // ── API: Check if exam can be started (max 1 attempt, not already completed) ─────────
   useEffect(() => {
     if (examStatus !== "idle" || !id || !accessToken || hasInitialized.current) return;
     let cancelled = false;
     (async () => {
       try {
+        // Check if student already has a completed attempt for this exam
+        const myAttempts = await attemptsApi.getMyAttemptsForExam(accessToken, id);
+        if (cancelled) return;
+        
+        const completedAttempts = myAttempts.filter(
+          (a) => a.status === "submitted" || a.status === "auto_submitted" || a.status === "graded"
+        );
+        
+        if (completedAttempts.length > 0) {
+          setApiInitError("You have already completed this exam. Maximum 1 attempt allowed per exam.");
+          hasInitialized.current = true;
+          return;
+        }
+
+        // Check for in-progress attempt (should not exist, but check anyway)
         const inProgress = await attemptsApi.getInProgressAttempt(accessToken, id);
         if (cancelled) return;
         if (inProgress?.attempt) {
-          const bid = inProgress.attempt.id;
-          setBackendAttemptId(bid);
-          const [qList, savedAnswers] = await Promise.all([
-            attemptsApi.getAttemptQuestions(accessToken, bid),
-            attemptsApi.getAnswersForAttempt(accessToken, bid),
-          ]);
-          if (cancelled) return;
-          const mappedQuestions = mapAttemptQuestionsToQuestions(qList, inProgress.attempt.examId);
-          const exam = attemptToExam(inProgress.attempt);
-          dispatch(startExam({ exam, questions: mappedQuestions }));
-          savedAnswers.forEach((a) => {
-            const val = a.answerData ?? a.answerText ?? "";
-            dispatch(selectAnswer({ questionId: a.questionId, answer: typeof val === "number" ? val : String(val) }));
-            answerVersionRef.current[a.questionId] = a.version;
-          });
-          dispatch(restoreState({ remainingTime: inProgress.remainingSeconds, currentQuestionIndex: 0 }));
-          setProctoringReady(true);
-          setWasRestored(true);
-          setTimeout(() => setWasRestored(false), 5000);
+          setApiInitError("An exam attempt is already in progress. Please contact support.");
           hasInitialized.current = true;
-          setApiInitError(null);
           return;
         }
       } catch (e) {
-        if (!cancelled) setApiInitError(e instanceof Error ? e.message : "Failed to load attempt");
+        if (!cancelled) setApiInitError(e instanceof Error ? e.message : "Failed to check exam status");
       }
       if (cancelled) return;
-      // No in-progress: try IndexedDB then pre-start
-      try {
-        const { getExamState } = await import("@/lib/indexedDb");
-        const savedState = await getExamState(clientAttemptId);
-        if (cancelled) return;
-        if (savedState && savedState.examId === id && savedState.exam && savedState.questions?.length) {
-          dispatch(startExam({ exam: savedState.exam, questions: savedState.questions }));
-          const now = Date.now();
-          const downtime = Math.floor((now - savedState.lastSeenAt) / 1000);
-          const gracePeriod = 30;
-          let restoredTime = savedState.remainingTime;
-          if (downtime > gracePeriod) restoredTime = Math.max(0, savedState.remainingTime - (downtime - gracePeriod));
-          setTimeout(() => {
-            dispatch(restoreState({
-              remainingTime: restoredTime,
-              currentQuestionIndex: Math.min(savedState.currentQuestionIndex, savedState.questions.length - 1),
-            }));
-          }, 100);
-          setWasRestored(true);
-          setTimeout(() => setWasRestored(false), 5000);
-          hasInitialized.current = true;
-          return;
-        }
-      } catch {
-        // ignore
-      }
+      
       const exam = allExams.find((e) => e.id === id);
       if (exam) setPreStartExam(exam);
       else setApiInitError("Exam not found. Start from your dashboard.");
     })();
     return () => { cancelled = true; };
-  }, [id, examStatus, accessToken, dispatch, allExams, clientAttemptId]);
+  }, [id, examStatus, accessToken, dispatch, allExams]);
+
+  // Update effectiveAttemptId when backendAttemptId changes
+  useEffect(() => {
+    if (backendAttemptId) {
+      setAttemptId(backendAttemptId);
+    }
+  }, [backendAttemptId]);
 
   // ── Non-API: init from Redux (no token or already have preStartExam) ─
   useEffect(() => {
@@ -287,16 +267,40 @@ const TakeExam = () => {
 
   // Auto-start exam immediately when camera/mic permissions are granted AND fullscreen is ready
   // Show fullscreen confirmation modal after permissions granted
+  // Also check if exam was already completed before allowing start
   useEffect(() => {
-    if (permissionStatus === "granted" && !proctoringReady && !fullscreenState.confirmationShown) {
-      setProctoringReady(true);
-      // Show fullscreen confirmation modal
-      setShowFullscreenConfirm(true);
-      dispatch(setFullscreenConfirmationShown(true));
-      // Scroll to top for smooth transition
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (permissionStatus === "granted" && !proctoringReady && !fullscreenState.confirmationShown && currentExam && accessToken) {
+      // Check if already completed before showing fullscreen modal
+      (async () => {
+        try {
+          const myAttempts = await attemptsApi.getMyAttemptsForExam(accessToken, currentExam.id);
+          const completedAttempts = myAttempts.filter(
+            (a) => a.status === "submitted" || a.status === "auto_submitted" || a.status === "graded"
+          );
+          if (completedAttempts.length > 0) {
+            setApiInitError("You have already completed this exam. Maximum 1 attempt allowed per exam.");
+            setTimeout(() => {
+              navigate("/student/exams");
+            }, 2000);
+            return;
+          }
+          
+          // Always require fullscreen - show confirmation modal
+          setProctoringReady(true);
+          setShowFullscreenConfirm(true);
+          dispatch(setFullscreenConfirmationShown(true));
+          // Scroll to top for smooth transition
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch (e) {
+          console.error("Error checking exam status:", e);
+          // Continue with exam start if check fails
+          setProctoringReady(true);
+          setShowFullscreenConfirm(true);
+          dispatch(setFullscreenConfirmationShown(true));
+        }
+      })();
     }
-  }, [permissionStatus, proctoringReady, fullscreenState.confirmationShown, dispatch]);
+  }, [permissionStatus, proctoringReady, fullscreenState.confirmationShown, dispatch, currentExam, accessToken, navigate]);
 
   // Mark as initialized after exam starts
   useEffect(() => {
@@ -531,13 +535,32 @@ const TakeExam = () => {
               </div>
             </div>
             {apiInitError && (
-              <p className="text-sm text-destructive mb-4">{apiInitError}</p>
+              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 mb-4">
+                <p className="text-sm text-destructive">{apiInitError}</p>
+              </div>
             )}
             <Button
-              disabled={startingAttempt}
+              disabled={startingAttempt || !!apiInitError}
               className="w-full gradient-primary text-primary-foreground border-0 h-11"
               onClick={async () => {
                 if (!accessToken || !id) return;
+                
+                // Check if already completed before starting
+                try {
+                  const myAttempts = await attemptsApi.getMyAttemptsForExam(accessToken, id);
+                  const completedAttempts = myAttempts.filter(
+                    (a) => a.status === "submitted" || a.status === "auto_submitted" || a.status === "graded"
+                  );
+                  if (completedAttempts.length > 0) {
+                    setApiInitError("You have already completed this exam. Maximum 1 attempt allowed per exam.");
+                    navigate("/student/exams");
+                    return;
+                  }
+                } catch (e) {
+                  setApiInitError(e instanceof Error ? e.message : "Failed to verify exam status");
+                  return;
+                }
+                
                 const granted = await requestPermission();
                 if (!granted) return;
                 setStartingAttempt(true);
@@ -608,12 +631,15 @@ const TakeExam = () => {
     if (backendAttemptId && accessToken) {
       const v = (answerVersionRef.current[currentQuestion.id] ?? 0) + 1;
       answerVersionRef.current[currentQuestion.id] = v;
+      // For MCQ/true-false (numeric answers), store in answerData
+      // For essay/short_answer (text answers), store in answerText
+      const isNumericAnswer = typeof answer === "number" || (typeof answer === "string" && !isNaN(Number(answer)) && answer.trim() !== "");
       attemptsApi
         .saveAnswer(accessToken, backendAttemptId, {
           questionId: currentQuestion.id,
           version: v,
-          answerText: typeof answer === "string" ? answer : String(answer),
-          answerData: typeof answer === "number" ? answer : undefined,
+          answerText: isNumericAnswer ? undefined : (typeof answer === "string" ? answer : String(answer)),
+          answerData: isNumericAnswer ? (typeof answer === "number" ? answer : Number(answer)) : undefined,
         })
         .catch(() => {});
     }
@@ -645,8 +671,6 @@ const TakeExam = () => {
         totalScore: totalPoints,
         submittedAt: now,
         answers,
-        blockchainHash: `0x${Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
-        txHash: `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
         gradingStatus: hasManualQuestions ? "pending-review" : "auto-graded",
       }));
       dispatch(addAuditEvent({
@@ -656,7 +680,6 @@ const TakeExam = () => {
         type: "start",
         timestamp: new Date(Date.now() - currentExam.duration * 60000).toISOString(),
         details: "Exam session started",
-        hash: generateEventHash(`start-${submissionAttemptId}`),
       }));
       const mcqCount = questions.filter((q) => q.type === "mcq" || q.type === "true-false").length;
       const essayCount = questions.filter((q) => q.type === "essay" || q.type === "others").length;
@@ -667,7 +690,6 @@ const TakeExam = () => {
         type: "answer",
         timestamp: now,
         details: `${mcqCount} objective questions auto-graded${essayCount > 0 ? `, ${essayCount} essay(s) pending manual review` : ""}`,
-        hash: generateEventHash(`answers-${submissionAttemptId}`),
       }));
       dispatch(addAuditEvent({
         id: crypto.randomUUID(),
@@ -676,7 +698,6 @@ const TakeExam = () => {
         type: "submit",
         timestamp: now,
         details: `Exam submitted — ${Object.keys(answers).length}/${questions.length} answered`,
-        hash: generateEventHash(`submit-${submissionAttemptId}`),
       }));
       clearExamPersistence();
     }
@@ -699,8 +720,6 @@ const TakeExam = () => {
         totalScore: totalPoints,
         submittedAt: now,
         answers,
-        blockchainHash: `0x${Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
-        txHash: `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")}`,
         gradingStatus: hasManualQuestions ? "pending-review" : "auto-graded",
       }));
 
@@ -712,7 +731,6 @@ const TakeExam = () => {
         type: "exam-terminated-fullscreen",
         timestamp: now,
         details: `Exam auto-submitted due to ${reason}. ${Object.keys(answers).length}/${questions.length} questions answered. Score: ${autoScore}/${totalPoints}. Reason: Multiple fullscreen exit attempts (${fullscreenState.exitAttempts} violations).`,
-        hash: generateEventHash(`auto-submit-${reason}-${submissionAttemptId}-${now}`),
       }));
       
       // Create CRITICAL integrity alert for instructor notification
@@ -735,10 +753,13 @@ const TakeExam = () => {
   // Fullscreen modal handlers
   const handleFullscreenConfirm = () => {
     // Log fullscreen request
-    logFullscreenEvent(
-      "fullscreen-requested",
-      `Student clicked 'Enter Fullscreen & Start Exam' for ${currentExam?.title || 'exam'}`
-    );
+    if (logFullscreenEventBase) {
+      void logFullscreenEventBase(
+        "fullscreen-requested",
+        `Student clicked 'Enter Fullscreen & Start Exam' for ${currentExam?.title || 'exam'}`,
+        backendAttemptId
+      );
+    }
   };
 
   const handleFullscreenEntered = () => {
@@ -746,10 +767,13 @@ const TakeExam = () => {
     setFullscreenReady(true);
     
     // Log fullscreen entered event
-    logFullscreenEvent(
-      "fullscreen-entered",
-      `Student successfully entered fullscreen mode and exam timer started for ${currentExam?.title || 'exam'}`
-    );
+    if (logFullscreenEventBase) {
+      void logFullscreenEventBase(
+        "fullscreen-entered",
+        `Student successfully entered fullscreen mode and exam timer started for ${currentExam?.title || 'exam'}`,
+        backendAttemptId
+      );
+    }
     
     toast({
       title: "Fullscreen Active",
@@ -783,10 +807,13 @@ const TakeExam = () => {
     setShowFullscreenWarning(false);
     
     // Log warning acknowledgment
-    logFullscreenEvent(
-      "fullscreen-warning-shown",
-      `Student acknowledged fullscreen exit warning and returned to fullscreen. Warning count: ${fullscreenState.exitAttempts}. Next exit will terminate exam.`
-    );
+    if (logFullscreenEventBase) {
+      void logFullscreenEventBase(
+        "fullscreen-warning-shown",
+        `Student acknowledged fullscreen exit warning and returned to fullscreen. Warning count: ${fullscreenState.exitAttempts}. Next exit will terminate exam.`,
+        backendAttemptId
+      );
+    }
     
     // Create integrity alert for instructor notification
     if (currentExam && user) {
@@ -883,7 +910,6 @@ const TakeExam = () => {
             <h2 className="font-semibold text-foreground text-sm truncate">
               {currentExam.title}
             </h2>
-            <p className="text-xs text-muted-foreground font-mono">{currentExam.courseCode}</p>
           </div>
 
           {/* Timer */}
@@ -1052,7 +1078,6 @@ const TakeExam = () => {
           <div className="lg:hidden sticky top-0 z-20 bg-card border-b border-border px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Shield className="h-5 w-5 text-primary" />
-              <span className="font-bold text-sm text-foreground">{currentExam.courseCode}</span>
             </div>
             <div className="flex items-center gap-3">
               {/* Mobile sync status */}
