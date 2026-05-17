@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
-import { motion } from "framer-motion";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,13 +8,14 @@ import { Progress } from "@/components/ui/progress";
 import {
   Users, AlertTriangle, CheckCircle,
   WifiOff, Clock, Flag, Activity, RefreshCw,
-  Radio, Loader2,
+  Radio, Loader2, Wifi,
 } from "lucide-react";
 import { AnimatedCounter } from "@/components/shared/AnimatedCounter";
 import { useAppSelector } from "@/hooks/useAppDispatch";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import * as api from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
+import { useExamMonitor } from "@/hooks/useExamMonitor";
 
 interface StudentMonitor {
   id: string;
@@ -92,9 +93,50 @@ const LiveMonitor = () => {
     void fetchData();
     const interval = setInterval(() => {
       void fetchData();
-    }, 10000); // Refresh every 10 seconds
+    }, 10000); // Refresh every 10 seconds (fallback under live socket events)
     return () => clearInterval(interval);
   }, [fetchData]);
+
+  // ---- Live socket layer ----
+  const live = useExamMonitor(selectedExamId);
+
+  // Merge live violations into the polled list. The polled list is authoritative for
+  // already-existing rows; sockets just front-run the next 10-second tick.
+  useEffect(() => {
+    if (live.violations.length === 0) return;
+    setViolations((prev) => {
+      const known = new Set(prev.map((v) => v.id));
+      const incoming = live.violations.filter((v) => !known.has(v.id));
+      if (incoming.length === 0) return prev;
+      // Toast only the newest one to avoid spam on initial reconnect-replay.
+      const newest = incoming[0];
+      if (newest && (newest.severity === "high" || newest.severity === "critical")) {
+        toast({
+          title: `Integrity alert — ${newest.severity}`,
+          description: newest.violationType,
+          variant: "destructive",
+        });
+      }
+      return [...incoming as unknown as api.IntegrityViolation[], ...prev];
+    });
+  }, [live.violations]);
+
+  // When an attempt status or connection event arrives, the cached row may be stale.
+  // Cheap fix: re-pull the (small) attempts list.
+  const lastAttemptCount = useRef(live.attemptUpdates.length);
+  const lastConnectionCount = useRef(live.connectionEvents.length);
+  useEffect(() => {
+    if (live.attemptUpdates.length > lastAttemptCount.current) {
+      lastAttemptCount.current = live.attemptUpdates.length;
+      void fetchData();
+    }
+  }, [live.attemptUpdates, fetchData]);
+  useEffect(() => {
+    if (live.connectionEvents.length > lastConnectionCount.current) {
+      lastConnectionCount.current = live.connectionEvents.length;
+      void fetchData();
+    }
+  }, [live.connectionEvents, fetchData]);
 
   const activeExam = exams.find((e) => e.id === selectedExamId);
 
@@ -154,10 +196,17 @@ const LiveMonitor = () => {
           <div>
             <div className="flex items-center gap-2 mb-1">
               <h1 className="text-2xl font-bold text-foreground">Live Exam Monitor</h1>
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success/10">
-                <Radio className="h-3 w-3 text-success animate-pulse" />
-                <span className="text-xs font-medium text-success">Live</span>
-              </div>
+              {live.isConnected ? (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success/10" title="Realtime channel connected">
+                  <Radio className="h-3 w-3 text-success animate-pulse" />
+                  <span className="text-xs font-medium text-success">Live</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-muted" title={live.connectionError || "Realtime offline — falling back to polling"}>
+                  <WifiOff className="h-3 w-3 text-muted-foreground" />
+                  <span className="text-xs font-medium text-muted-foreground">Polling</span>
+                </div>
+              )}
             </div>
             <p className="text-muted-foreground">
               {activeExam ? `${activeExam.title} — Real-time student monitoring` : "Select an exam to monitor"}
@@ -222,6 +271,97 @@ const LiveMonitor = () => {
               </Card>
             </motion.div>
 
+            {/* Live activity feed — newest events at top, slide in as they arrive. */}
+            <motion.div variants={fadeInUp}>
+              <Card className="card-premium border-0">
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-primary" />
+                    Live Activity
+                  </CardTitle>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    {live.isConnected ? <Wifi className="h-3.5 w-3.5 text-success" /> : <WifiOff className="h-3.5 w-3.5" />}
+                    <span>{live.isConnected ? "streaming" : "offline — using polled data"}</span>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  {(() => {
+                    type FeedItem =
+                      | { kind: "violation"; at: string; key: string; v: typeof live.violations[number] }
+                      | { kind: "connection"; at: string; key: string; e: typeof live.connectionEvents[number] }
+                      | { kind: "attempt"; at: string; key: string; a: typeof live.attemptUpdates[number] };
+                    const feed: FeedItem[] = [
+                      ...live.violations.map((v) => ({ kind: "violation" as const, at: v.createdAt, key: `v:${v.id}`, v })),
+                      ...live.connectionEvents.map((e, i) => ({ kind: "connection" as const, at: e.at, key: `c:${e.attemptId}:${e.at}:${i}`, e })),
+                      ...live.attemptUpdates.map((a, i) => ({ kind: "attempt" as const, at: a.at, key: `a:${a.attemptId}:${a.status}:${i}`, a })),
+                    ].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime()).slice(0, 15);
+
+                    if (feed.length === 0) {
+                      return (
+                        <div className="py-6 text-center text-sm text-muted-foreground">
+                          {live.isConnected ? "Waiting for events…" : "Connecting…"}
+                        </div>
+                      );
+                    }
+                    return (
+                      <ul className="space-y-2">
+                        <AnimatePresence initial={false}>
+                          {feed.map((item) => (
+                            <motion.li
+                              key={item.key}
+                              layout
+                              initial={{ opacity: 0, y: -6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, y: -6 }}
+                              transition={{ duration: 0.2 }}
+                              className="flex items-center gap-3 rounded-lg border border-border bg-background/50 px-3 py-2 text-sm"
+                            >
+                              {item.kind === "violation" && (
+                                <>
+                                  <AlertTriangle className={`h-4 w-4 shrink-0 ${
+                                    item.v.severity === "critical" ? "text-destructive" :
+                                    item.v.severity === "high" ? "text-accent" :
+                                    "text-yellow-500"
+                                  }`} />
+                                  <span className="font-medium text-foreground">{item.v.violationType}</span>
+                                  <Badge variant="outline" className="text-[10px] uppercase">{item.v.severity}</Badge>
+                                  <span className="text-xs text-muted-foreground truncate">student {item.v.studentId.slice(0, 8)}</span>
+                                </>
+                              )}
+                              {item.kind === "connection" && (
+                                <>
+                                  {item.e.eventType === "disconnect" ? (
+                                    <WifiOff className="h-4 w-4 text-destructive shrink-0" />
+                                  ) : (
+                                    <Wifi className="h-4 w-4 text-success shrink-0" />
+                                  )}
+                                  <span className="font-medium text-foreground capitalize">{item.e.eventType}</span>
+                                  <span className="text-xs text-muted-foreground truncate">student {item.e.studentId.slice(0, 8)}</span>
+                                  {item.e.durationSeconds != null && (
+                                    <Badge variant="outline" className="text-[10px]">{item.e.durationSeconds}s offline</Badge>
+                                  )}
+                                </>
+                              )}
+                              {item.kind === "attempt" && (
+                                <>
+                                  <CheckCircle className="h-4 w-4 text-secondary shrink-0" />
+                                  <span className="font-medium text-foreground capitalize">{item.a.status.replace("_", " ")}</span>
+                                  <span className="text-xs text-muted-foreground truncate">student {item.a.studentId.slice(0, 8)}</span>
+                                </>
+                              )}
+                              <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                                {new Date(item.at).toLocaleTimeString()}
+                              </span>
+                            </motion.li>
+                          ))}
+                        </AnimatePresence>
+                      </ul>
+                    );
+                  })()}
+                </CardContent>
+              </Card>
+            </motion.div>
+
             <motion.div variants={fadeInUp}>
               <Card className="card-premium border-0">
                 <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -243,6 +383,7 @@ const LiveMonitor = () => {
                       {studentMonitors.map((student, i) => {
                         const status = statusConfig[student.status];
                         const StatusIcon = status.icon;
+                        const isLiveOnline = live.onlineStudentIds.has(student.id);
                         return (
                           <motion.div
                             key={student.id}
@@ -258,10 +399,11 @@ const LiveMonitor = () => {
                           >
                             <div className="flex items-center gap-3 mb-3">
                               <div className="relative">
-                                <div className="w-10 h-10 rounded-full overflow-hidden">
+                                <div className={`w-10 h-10 rounded-full overflow-hidden ${isLiveOnline ? "ring-2 ring-success ring-offset-2 ring-offset-card" : ""}`}>
                                   <img src={student.avatar} alt={student.name} className="w-full h-full object-cover" />
                                 </div>
                                 <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-card ${
+                                  isLiveOnline ? "bg-success animate-pulse" :
                                   student.status === "active" ? "bg-success" : student.status === "submitted" ? "bg-secondary" : "bg-destructive"
                                 }`} />
                               </div>

@@ -16,7 +16,7 @@ function toNum(v) {
  * Frontend sends option index (0, 1, 2, ...). Backend may store number or letter "A"/"B" or boolean.
  * Returns normalized 0-based index or null.
  */
-function normalizeObjectiveAnswer(value, questionType) {
+export function normalizeObjectiveAnswer(value, questionType) {
   if (value == null) return null;
   const v = typeof value === 'object' && value !== null && typeof value.toNumber === 'function'
     ? value.toNumber()
@@ -47,7 +47,7 @@ function normalizeObjectiveAnswer(value, questionType) {
  * Deterministic option shuffle (must match attempt.controller.js).
  * Returns shuffled array of option values. Seed = hash(attemptId + examId), then optSeed = hash(seed + questionId + "opts").
  */
-function shuffledOptionOrder(attemptId, examId, questionId, optionsArray) {
+export function shuffledOptionOrder(attemptId, examId, questionId, optionsArray) {
   if (!Array.isArray(optionsArray) || optionsArray.length === 0) return optionsArray;
   const seed = crypto.createHash('sha256').update(attemptId + examId).digest('hex');
   const optSeed = crypto.createHash('sha256').update(seed + questionId + 'opts').digest('hex');

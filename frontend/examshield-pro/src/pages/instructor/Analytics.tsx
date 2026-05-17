@@ -10,12 +10,36 @@ import { Progress } from "@/components/ui/progress";
 import {
   BarChart3, TrendingUp, Users, AlertTriangle, RefreshCw,
   CheckCircle2, XCircle, Clock, Activity, Loader2, Target, Shield, Zap,
+  Brain, TrendingDown,
 } from "lucide-react";
+import {
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RTooltip,
+  ScatterChart, Scatter, ReferenceLine, Legend,
+} from "recharts";
 import { useAppSelector } from "@/hooks/useAppDispatch";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
 import { toast } from "@/hooks/use-toast";
 import * as api from "@/lib/api";
-import type { ExamAnalytics, ExamSummary, ApiExam } from "@/lib/api";
+import type { ExamAnalytics, ExamSummary, ApiExam, QuestionStatsRow } from "@/lib/api";
+
+// 2PL Item Characteristic Curve evaluated at theta. Pure & in-component for plot data.
+function iccPoint(theta: number, b: number, a: number) {
+  const z = a * (theta - b);
+  return z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z));
+}
+
+const THETA_GRID: number[] = (() => {
+  const out: number[] = [];
+  for (let t = -4; t <= 4 + 1e-9; t += 0.25) out.push(Math.round(t * 100) / 100);
+  return out;
+})();
+
+// Distinct-but-pleasant palette for up to ~20 simultaneous curves.
+const ICC_COLORS = [
+  "#6366f1", "#10b981", "#f59e0b", "#ef4444", "#06b6d4",
+  "#ec4899", "#84cc16", "#8b5cf6", "#f97316", "#14b8a6",
+  "#0ea5e9", "#a855f7", "#22c55e", "#eab308", "#dc2626",
+];
 
 const InstructorAnalytics = () => {
   const accessToken = useAppSelector((s) => s.auth.accessToken);
@@ -26,6 +50,9 @@ const InstructorAnalytics = () => {
   const [loading, setLoading] = useState(false);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [generatingSummary, setGeneratingSummary] = useState(false);
+  const [questionStats, setQuestionStats] = useState<QuestionStatsRow[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
 
   useEffect(() => {
     if (accessToken) {
@@ -37,8 +64,44 @@ const InstructorAnalytics = () => {
     if (selectedExamId && accessToken) {
       loadAnalytics();
       loadSummary();
+      void loadItemStatistics();
     }
   }, [selectedExamId, accessToken]);
+
+  const loadItemStatistics = async () => {
+    if (!accessToken || !selectedExamId) return;
+    setLoadingItems(true);
+    try {
+      const rows = await api.getExamQuestionStatistics(accessToken, selectedExamId);
+      setQuestionStats(rows);
+    } catch (e) {
+      // Item stats are optional — don't toast on failure.
+      setQuestionStats([]);
+    } finally {
+      setLoadingItems(false);
+    }
+  };
+
+  const handleCalibrate = async () => {
+    if (!accessToken || !selectedExamId) return;
+    setCalibrating(true);
+    try {
+      const result = await api.calibrateExam(accessToken, selectedExamId);
+      toast({
+        title: "Calibration complete",
+        description: `${result.calibrated} item(s) calibrated, ${result.skipped} skipped (too few responses).`,
+      });
+      await loadItemStatistics();
+    } catch (e) {
+      toast({
+        title: "Calibration failed",
+        description: e instanceof Error ? e.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setCalibrating(false);
+    }
+  };
 
   const loadExams = async () => {
     if (!accessToken) return;
@@ -446,6 +509,152 @@ const InstructorAnalytics = () => {
                 </motion.div>
               </TabsContent>
             </Tabs>
+
+            {/* ─── Item Response Theory section ─── */}
+            <motion.div variants={fadeInUp}>
+              <Card className="card-premium border-0">
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    <Brain className="h-5 w-5 text-primary" />
+                    Item Response Theory (IRT)
+                  </CardTitle>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCalibrate}
+                    disabled={calibrating || loadingItems}
+                  >
+                    {calibrating ? (
+                      <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Calibrating…</>
+                    ) : (
+                      <><Activity className="h-4 w-4 mr-2" /> Calibrate from responses</>
+                    )}
+                  </Button>
+                </CardHeader>
+                <CardContent>
+                  {(() => {
+                    const calibrated = questionStats.filter((q) => q.calibratedAt && q.difficultyIndex != null && q.discriminationIndex != null);
+                    const uncalibrated = questionStats.filter((q) => !q.calibratedAt);
+                    const retire = calibrated.filter((q) => Number(q.discriminationIndex) < 0.5);
+
+                    if (loadingItems) {
+                      return <div className="py-10 text-center"><Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" /></div>;
+                    }
+                    if (calibrated.length === 0) {
+                      return (
+                        <div className="py-8 text-center text-sm text-muted-foreground">
+                          <p>No items have been calibrated yet.</p>
+                          <p className="mt-1">Run the calibration once enough students have completed the exam (~10+ responses per item).</p>
+                        </div>
+                      );
+                    }
+
+                    // Build a single dataset across the theta grid; one column per item.
+                    const series = calibrated.map((q, i) => ({
+                      questionId: q.questionId,
+                      label: q.questionText ? q.questionText.slice(0, 40) + (q.questionText.length > 40 ? "…" : "") : q.questionId.slice(0, 8),
+                      b: Number(q.difficultyIndex),
+                      a: Number(q.discriminationIndex),
+                      color: ICC_COLORS[i % ICC_COLORS.length],
+                    }));
+                    const iccData = THETA_GRID.map((t) => {
+                      const row: Record<string, number> = { theta: t };
+                      for (const s of series) row[s.questionId] = iccPoint(t, s.b, s.a);
+                      return row;
+                    });
+                    const scatterData = series.map((s) => ({ x: s.b, y: s.a, name: s.label, color: s.color }));
+
+                    return (
+                      <div className="space-y-6">
+                        {/* Item Characteristic Curves */}
+                        <div>
+                          <div className="flex items-baseline justify-between mb-2">
+                            <h4 className="text-sm font-semibold text-foreground">Item Characteristic Curves</h4>
+                            <span className="text-xs text-muted-foreground">P(correct) vs ability θ — steeper = more discriminating</span>
+                          </div>
+                          <ResponsiveContainer width="100%" height={280}>
+                            <LineChart data={iccData} margin={{ top: 5, right: 12, bottom: 5, left: 0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                              <XAxis dataKey="theta" type="number" domain={[-4, 4]} tickFormatter={(v) => Number(v).toFixed(0)} stroke="hsl(var(--muted-foreground))" fontSize={11}>
+                              </XAxis>
+                              <YAxis domain={[0, 1]} tickFormatter={(v) => Number(v).toFixed(1)} stroke="hsl(var(--muted-foreground))" fontSize={11} />
+                              <RTooltip
+                                contentStyle={{ background: "hsl(var(--background))", borderRadius: 8, border: "1px solid hsl(var(--border))", fontSize: 12 }}
+                                formatter={(val: number, name: string) => {
+                                  const s = series.find((x) => x.questionId === name);
+                                  return [Number(val).toFixed(2), s?.label ?? name];
+                                }}
+                                labelFormatter={(t) => `θ = ${Number(t).toFixed(2)}`}
+                              />
+                              <ReferenceLine y={0.5} stroke="hsl(var(--muted-foreground))" strokeDasharray="3 3" />
+                              {series.map((s) => (
+                                <Line
+                                  key={s.questionId}
+                                  type="monotone"
+                                  dataKey={s.questionId}
+                                  stroke={s.color}
+                                  strokeWidth={2}
+                                  dot={false}
+                                  isAnimationActive={false}
+                                />
+                              ))}
+                            </LineChart>
+                          </ResponsiveContainer>
+                        </div>
+
+                        {/* Discrimination vs Difficulty scatter */}
+                        <div>
+                          <div className="flex items-baseline justify-between mb-2">
+                            <h4 className="text-sm font-semibold text-foreground">Discrimination vs Difficulty</h4>
+                            <span className="text-xs text-muted-foreground">Top-right = hard + discriminating. Bottom = retire candidates.</span>
+                          </div>
+                          <ResponsiveContainer width="100%" height={240}>
+                            <ScatterChart margin={{ top: 5, right: 12, bottom: 5, left: 0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                              <XAxis dataKey="x" name="Difficulty (b)" domain={[-4, 4]} stroke="hsl(var(--muted-foreground))" fontSize={11} />
+                              <YAxis dataKey="y" name="Discrimination (a)" domain={[0, 2.5]} stroke="hsl(var(--muted-foreground))" fontSize={11} />
+                              <RTooltip
+                                contentStyle={{ background: "hsl(var(--background))", borderRadius: 8, border: "1px solid hsl(var(--border))", fontSize: 12 }}
+                                formatter={(val: number, key: string) => [Number(val).toFixed(2), key]}
+                                labelFormatter={() => ""}
+                              />
+                              <ReferenceLine y={0.5} stroke="hsl(var(--destructive))" strokeDasharray="3 3" label={{ value: "retire below 0.5", fill: "hsl(var(--destructive))", fontSize: 10 }} />
+                              <Scatter data={scatterData} fill="#6366f1" />
+                            </ScatterChart>
+                          </ResponsiveContainer>
+                        </div>
+
+                        {/* Retire list */}
+                        {retire.length > 0 && (
+                          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                            <div className="flex items-center gap-2 mb-2">
+                              <TrendingDown className="h-4 w-4 text-destructive" />
+                              <span className="text-sm font-semibold text-foreground">Consider retiring ({retire.length})</span>
+                              <span className="text-xs text-muted-foreground">— discrimination &lt; 0.5 means the item barely separates strong students from weak ones.</span>
+                            </div>
+                            <ul className="space-y-1">
+                              {retire.map((q) => (
+                                <li key={q.questionId} className="text-xs flex items-center gap-2">
+                                  <Badge variant="outline" className="text-[10px]">a = {Number(q.discriminationIndex).toFixed(2)}</Badge>
+                                  <Badge variant="outline" className="text-[10px]">b = {Number(q.difficultyIndex).toFixed(2)}</Badge>
+                                  <span className="text-foreground truncate">{q.questionText ?? q.questionId}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {uncalibrated.length > 0 && (
+                          <p className="text-[11px] text-muted-foreground">
+                            {uncalibrated.length} item(s) not yet calibrated — they need more responses (default minimum 10).
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </CardContent>
+              </Card>
+            </motion.div>
           </>
         ) : null}
       </motion.div>

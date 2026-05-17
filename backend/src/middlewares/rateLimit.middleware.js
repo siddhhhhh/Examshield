@@ -36,3 +36,61 @@ export const rateLimitAnswer = asyncHandler(async (req, res, next) => {
   }
   next();
 });
+
+/**
+ * IP-based rate limiter factory. Used for unauthenticated endpoints like /auth/login and
+ * /auth/register where we have no userId but absolutely need brute-force protection.
+ *
+ * Uses Redis sliding-window when available, falls back to a process-local Map otherwise.
+ * The fallback is intentional: even on a single dev node, leaving login open is unsafe,
+ * and the cost of a small Map is negligible.
+ *
+ * @param {object} opts
+ * @param {string} opts.prefix   - Redis/memory key namespace (e.g. "login", "register")
+ * @param {number} opts.windowSec
+ * @param {number} opts.max
+ * @param {string} [opts.message]
+ * @returns {import('express').RequestHandler}
+ */
+export function rateLimitByIp(opts) {
+  const { prefix, windowSec, max, message } = opts;
+  if (!prefix || !windowSec || !max) {
+    throw new Error('rateLimitByIp: prefix, windowSec, and max are required');
+  }
+  const memStore = new Map(); // ip -> { count, resetAt }
+
+  return asyncHandler(async (req, _res, next) => {
+    const ip = req.ip || req.connection?.remoteAddress || 'unknown';
+    const limitMessage = message || 'Too many requests. Please slow down.';
+
+    const redis = getRedis();
+    if (redis) {
+      const key = `ratelimit:${prefix}:${ip}`;
+      try {
+        const count = await redis.incr(key);
+        if (count === 1) await redis.expire(key, windowSec);
+        if (count > max) throw new ApiError(429, limitMessage);
+        return next();
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        // Fall through to in-memory fallback on Redis error.
+      }
+    }
+
+    const now = Date.now();
+    const entry = memStore.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      memStore.set(ip, { count: 1, resetAt: now + windowSec * 1000 });
+    } else {
+      entry.count++;
+      if (entry.count > max) {
+        throw new ApiError(429, limitMessage);
+      }
+    }
+    // Bound memory with opportunistic cleanup of expired entries.
+    if (memStore.size > 10000) {
+      for (const [k, v] of memStore) if (v.resetAt <= now) memStore.delete(k);
+    }
+    next();
+  });
+}

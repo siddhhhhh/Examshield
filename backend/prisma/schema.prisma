@@ -52,6 +52,12 @@ enum Severity {
   critical
 }
 
+enum DeliveryMode {
+  fixed         // Original behavior: all questions, deterministic shuffle
+  random_pool   // Reserved for future N-from-pool selection
+  adaptive      // IRT-based Computer-Adaptive Testing
+}
+
 
 
 model User {
@@ -75,6 +81,7 @@ model User {
   accommodationRequests AccommodationRequest[]
   accommodationRequestsApproved AccommodationRequest[] @relation("AccommodationApprover")
   emailSchedules EmailSchedule[]
+  aiGradesAccepted AIGradeSuggestion[] @relation("AIGradeAccepter")
 
   @@index([role])
 }
@@ -118,6 +125,9 @@ model Questions {
   options         Json?
   correctAnswer   Json?
   metadata        Json @default("{}")
+  // Rubric for essay / short_answer / code grading.
+  // Shape: [{ criterion: string, description: string, maxPoints: number }]
+  rubric          Json?
 
   questionBank QuestionBank @relation(fields: [questionBankId], references: [id], onDelete: Cascade)
   examLinks    ExamQuestion[]
@@ -145,6 +155,10 @@ model Exam {
   passingScore           Decimal?
   maxAttempts            Int @default(1)
   settings               Json @default("{}")
+  // CAT / IRT — defaults preserve existing exam behavior.
+  deliveryMode           DeliveryMode @default(fixed)
+  // Shape: { minQuestions, maxQuestions, targetStandardError, startDifficulty }
+  adaptiveConfig         Json @default("{}")
 
   createdBy User @relation(fields: [createdById], references: [id])
   questions ExamQuestion[]
@@ -219,6 +233,14 @@ model ExamAttempt {
   integrityFlags Json @default("[]")
   tamperDetected Boolean @default(false)
 
+  // CAT state. abilityEstimate is the running MLE of theta (student ability);
+  // abilityStandardError is the SE of that estimate. deliveredQuestionIds is the
+  // ordered list of items served (kept here because the order is unique per attempt
+  // in adaptive mode, not derivable from ExamQuestion rows).
+  abilityEstimate        Float?
+  abilityStandardError   Float?
+  deliveredQuestionIds   String[] @default([])
+
   exam    Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
   student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
@@ -259,10 +281,36 @@ model StudentAnswer {
   attempt  ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
   question Questions   @relation(fields: [questionId], references: [id], onDelete: Cascade)
 
+  aiGradeSuggestions AIGradeSuggestion[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([attemptId, questionId, version(sort: Desc)])
+}
+
+model AIGradeSuggestion {
+  id                  String   @id @default(uuid())
+  answerId            String
+  model               String
+  suggestedPoints     Decimal
+  maxPoints           Decimal
+  suggestedFeedback   String
+  // Per-criterion breakdown: [{ criterion, points, maxPoints, reasoning }]
+  perCriterionScores  Json
+  confidence          Decimal?
+  rawResponse         Json?
+  errorMessage        String?
+
+  acceptedById        String?
+  acceptedAt          DateTime?
+
+  answer              StudentAnswer @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  acceptedBy          User?         @relation("AIGradeAccepter", fields: [acceptedById], references: [id])
+
+  createdAt           DateTime @default(now())
+
+  @@index([answerId, createdAt])
 }
 
 
@@ -366,6 +414,9 @@ model QuestionStatistics {
   averageTimeSeconds Int?
   difficultyIndex    Decimal?
   discriminationIndex Decimal?
+  // Last time IRT params (difficultyIndex = b, discriminationIndex = a) were fit
+  // from observed responses. Null until calibrated at least once.
+  calibratedAt       DateTime?
 
   lastCalculatedAt DateTime @default(now())
 

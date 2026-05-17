@@ -1,4 +1,6 @@
-import Redis from 'ioredis';
+// Note: `ioredis` is loaded *lazily* inside connectRedis() rather than at the top of the
+// module. This lets unit tests import code that depends on getRedis() without pulling
+// ioredis (which isn't always installed in lightweight test environments).
 import {
   REDIS_URL,
   REDIS_HOST,
@@ -8,13 +10,13 @@ import {
   REDIS_ENABLED,
 } from '../constants.js';
 
-/** @type {Redis | null} */
+/** @type {object | null} */
 let redis = null;
 
 /**
  * Create and connect Redis client. No-op if Redis is not configured.
  * Uses REDIS_URL if set, otherwise REDIS_HOST + REDIS_PORT + optional REDIS_USERNAME / REDIS_PASSWORD.
- * @returns {Promise<Redis | null>}
+ * @returns {Promise<object | null>}
  */
 export const connectRedis = async () => {
   if (!REDIS_ENABLED) {
@@ -22,6 +24,7 @@ export const connectRedis = async () => {
     return null;
   }
   try {
+    const { default: Redis } = await import('ioredis');
     const baseOptions = {
       maxRetriesPerRequest: 3,
       retryStrategy(times) {

@@ -10,7 +10,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
-    "prisma:push": "prisma db push"
+    "prisma:push": "prisma db push",
+    "test": "node --test tests/"
   },
   "keywords": [
     "express",
@@ -36,7 +37,9 @@
     "morgan": "^1.10.0",
     "node-cron": "^3.0.3",
     "nodemailer": "^6.9.15",
-    "express-validator": "^7.0.1"
+    "express-validator": "^7.0.1",
+    "socket.io": "^4.7.5",
+    "@socket.io/redis-adapter": "^8.3.0"
   },
   "devDependencies": {
     "prisma": "^5.7.1"

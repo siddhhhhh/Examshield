@@ -24,6 +24,7 @@ import {
   getUpcomingExams,
   getMyAttempts,
   getMyAttemptsForExam,
+  getNextAdaptiveQuestion,
 } from "../controllers/attempt.controller.js";
 import { getAttemptResult } from "../controllers/grading.controller.js";
 import { saveAnswer, batchSyncAnswers, getAnswersForAttempt } from "../controllers/answer.controller.js";
@@ -61,6 +62,8 @@ router.get("/:attemptId/status", verifyJWT, attemptOwnership, getAttemptStatus);
 router.get("/:attemptId/checkpoint", verifyJWT, attemptOwnership, getCheckpoint);
 router.post("/:attemptId/checkpoint", verifyJWT, attemptOwnership, saveCheckpointBody, validateRequest, saveCheckpoint);
 router.get("/:attemptId/questions", verifyJWT, attemptOwnership, getQuestionsForAttempt);
+// Adaptive item delivery (one-at-a-time, IRT-driven)
+router.get("/:attemptId/next-question", verifyJWT, attemptOwnership, getNextAdaptiveQuestion);
 router.get("/:attemptId/remaining-time", verifyJWT, attemptOwnership, getRemainingTime);
 router.post("/:attemptId/connection-event", verifyJWT, attemptOwnership, connectionEventBody, validateRequest, reportConnectionEvent);
 router.get("/:attemptId/audit", verifyJWT, attemptOwnership, listAuditLog);

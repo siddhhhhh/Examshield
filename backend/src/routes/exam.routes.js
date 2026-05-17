@@ -9,6 +9,7 @@ import {
   deleteExam,
   attachExamQuestions,
   listExamQuestions,
+  calibrateExamEndpoint,
 } from '../controllers/exam.controller.js';
 import { requestAccommodation, listExamAccommodations, assignTimeExtension } from '../controllers/accommodation.controller.js';
 import {
@@ -52,6 +53,8 @@ router.get('/:examId/analytics', getExamAnalytics);
 router.get('/:examId/summary', getExamSummaryEndpoint);
 router.post('/:examId/summary/generate', generateExamSummaryEndpoint);
 router.get('/:examId/violations', listViolationsForExam);
+// CAT: fit IRT params from completed attempts
+router.post('/:examId/calibrate', calibrateExamEndpoint);
 
 // Generic routes come last (already defined above, so remove duplicates)
 

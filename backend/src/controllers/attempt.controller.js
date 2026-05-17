@@ -6,6 +6,9 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { appendAuditLog } from "../services/audit.service.js";
 import { cacheKey, cacheGet, cacheSet, setHeartbeat, invalidateAttemptCaches } from "../utils/cache.js";
 import { checkResumeCount } from "../services/integrity.service.js";
+import { publishAttemptUpdate, publishConnectionEvent } from "../realtime/publisher.js";
+import { estimateAbility, selectNextItem, shouldStop, resolveAdaptiveConfig } from "../services/irt.service.js";
+import { normalizeObjectiveAnswer, shuffledOptionOrder } from "../services/grading.service.js";
 import {
   CACHE_IN_PROGRESS_ATTEMPT_TTL,
   CACHE_ATTEMPT_QUESTIONS_TTL,
@@ -209,6 +212,14 @@ export const submitAttempt = asyncHandler(async (req, res) => {
   });
 
   await invalidateAttemptCaches(attemptId, attempt.examId, attempt.studentId);
+
+  // Realtime fan-out for instructor dashboards.
+  publishAttemptUpdate({
+    attemptId,
+    examId: attempt.examId,
+    studentId: attempt.studentId,
+    status: 'submitted',
+  });
 
   // Auto-grade the attempt immediately after submission (async, don't wait)
   import('../services/grading.service.js').then(({ autoGradeAttemptService }) => {
@@ -543,7 +554,15 @@ export const getRemainingTime = asyncHandler(async (req, res) => {
       ...meta,
     });
     await invalidateAttemptCaches(attempt.id, attempt.examId, attempt.studentId);
-    
+
+    // Realtime fan-out for instructor dashboards.
+    publishAttemptUpdate({
+      attemptId: attempt.id,
+      examId: attempt.examId,
+      studentId: attempt.studentId,
+      status: 'auto_submitted',
+    });
+
     // Auto-grade the auto-submitted attempt (async, don't wait)
     import('../services/grading.service.js').then(({ autoGradeAttemptService }) => {
       return autoGradeAttemptService(attempt.id);
@@ -584,6 +603,7 @@ export const reportConnectionEvent = asyncHandler(async (req, res) => {
   }
 
   const now = new Date();
+  let publishedDuration = null;
   if (eventType === "disconnect") {
     await prisma.connectionEvent.create({
       data: {
@@ -610,6 +630,7 @@ export const reportConnectionEvent = asyncHandler(async (req, res) => {
     if (last?.disconnectedAt) {
       const disconnectedAt = last.disconnectedAt instanceof Date ? last.disconnectedAt : new Date(last.disconnectedAt);
       durationSeconds = Math.floor((now.getTime() - disconnectedAt.getTime()) / 1000);
+      publishedDuration = durationSeconds;
       await prisma.connectionEvent.update({
         where: { id: last.id },
         data: { reconnectedAt: now, durationSeconds },
@@ -632,6 +653,13 @@ export const reportConnectionEvent = asyncHandler(async (req, res) => {
       ...meta,
     });
   }
+
+  // Realtime fan-out for instructor dashboards.
+  publishConnectionEvent({
+    attemptId: attempt.id,
+    eventType,
+    durationSeconds: publishedDuration,
+  });
 
   res.json(new ApiResponse(200, null, "Event recorded"));
 });
@@ -890,4 +918,199 @@ export const getMyAttemptsForExam = asyncHandler(async (req, res) => {
     },
   });
   res.json(new ApiResponse(200, attempts, "My attempts"));
+});
+
+// ─── Computer-Adaptive Testing (CAT) ─────────────────────────────────────────
+//
+// Adaptive exams deliver one question at a time, picking each next item from the bank
+// to maximize Fisher information at the student's current ability estimate. The state
+// machine on an attempt is:
+//
+//   client GET /attempts/:id/next-question
+//     1. server reads prior responses (latest version per question)
+//     2. judges each as correct/incorrect against the question's correctAnswer
+//     3. runs 2PL MLE on (a_i, b_i, x_i) to get new theta + SE
+//     4. writes theta + SE to ExamAttempt
+//     5. if SE <= target (after minQuestions), return { done: true, ... } so the
+//        client transitions to submit
+//     6. otherwise selects the next item by max info from calibrated, undelivered,
+//        objective questions in this exam, appends it to deliveredQuestionIds,
+//        and returns it (without correctAnswer)
+
+// Judge whether a single answer is correct, mirroring grading.service auto-grader for
+// objective questions. Returns null if the answer can't be judged (essay, no correct
+// answer set, malformed).
+function judgeObjective({ question, answer, attemptId, examId, randomizeOptions }) {
+  const isObjective = question.questionType === 'multiple_choice' || question.questionType === 'true_false';
+  if (!isObjective || question.correctAnswer == null) return null;
+  let given = null;
+  if (answer.answerData != null) {
+    given = typeof answer.answerData === 'object' ? answer.answerData.value : answer.answerData;
+  } else if (answer.answerText != null) {
+    const parsed = Number(answer.answerText);
+    given = !Number.isNaN(parsed) ? parsed : answer.answerText;
+  }
+  const normCorrect = normalizeObjectiveAnswer(question.correctAnswer, question.questionType);
+  const normGiven = normalizeObjectiveAnswer(given, question.questionType);
+  if (normCorrect == null || normGiven == null) return null;
+
+  if (randomizeOptions && Array.isArray(question.options) && question.options.length > 0 &&
+      normCorrect >= 0 && normCorrect < question.options.length) {
+    const shuffled = shuffledOptionOrder(attemptId, examId, question.id, question.options);
+    const correctValue = question.options[normCorrect];
+    const expectedIndex = shuffled.indexOf(correctValue);
+    return expectedIndex >= 0 && normGiven === expectedIndex;
+  }
+  return normCorrect === normGiven;
+}
+
+/**
+ * GET /api/v1/attempts/:attemptId/next-question
+ *
+ * Adaptive item delivery. Computes the next item to serve based on prior responses,
+ * updates the running ability estimate, and returns either:
+ *   { done: true, abilityEstimate, abilityStandardError, deliveredCount, reason }
+ *   { done: false, question, abilityEstimate, abilityStandardError, deliveredCount }
+ */
+export const getNextAdaptiveQuestion = asyncHandler(async (req, res) => {
+  const attempt = req.attempt; // attemptOwnership middleware
+  if (attempt.status !== 'in_progress') {
+    throw new ApiError(400, 'Attempt is not in progress');
+  }
+  const exam = await prisma.exam.findUnique({ where: { id: attempt.examId } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (exam.deliveryMode !== 'adaptive') {
+    throw new ApiError(400, `Exam is not adaptive (deliveryMode=${exam.deliveryMode}). Use /questions for fixed exams.`);
+  }
+  const config = resolveAdaptiveConfig(exam.adaptiveConfig);
+
+  // 1. Pull all attached + calibrated objective questions for this exam.
+  const examQuestions = await prisma.examQuestion.findMany({
+    where: { examId: exam.id },
+    include: { question: true },
+  });
+  const stats = await prisma.questionStatistics.findMany({
+    where: { examId: exam.id, calibratedAt: { not: null } },
+  });
+  const statsByQ = new Map(stats.map((s) => [s.questionId, s]));
+
+  // Eligible items: objective, calibrated, in this exam.
+  const eligible = examQuestions
+    .filter((eq) => eq.question.questionType === 'multiple_choice' || eq.question.questionType === 'true_false')
+    .filter((eq) => statsByQ.has(eq.questionId))
+    .map((eq) => {
+      const s = statsByQ.get(eq.questionId);
+      const b = s?.difficultyIndex != null ? Number(s.difficultyIndex) : 0;
+      const a = s?.discriminationIndex != null ? Number(s.discriminationIndex) : 1;
+      return { id: eq.questionId, b, a, question: eq.question, pointsOverride: eq.pointsOverride };
+    });
+
+  if (eligible.length === 0) {
+    throw new ApiError(400, 'No calibrated objective questions are available for adaptive delivery. Run calibration first.');
+  }
+
+  // 2. Pull prior answers (latest version per question) for theta estimation.
+  const priorAnswers = await prisma.studentAnswer.findMany({
+    where: { attemptId: attempt.id },
+    orderBy: { version: 'desc' },
+  });
+  const latestPerQ = new Map();
+  for (const a of priorAnswers) {
+    if (!latestPerQ.has(a.questionId)) latestPerQ.set(a.questionId, a);
+  }
+
+  // 3. Score each prior answer to {0,1}, paired with that item's (a, b).
+  const eligibleById = new Map(eligible.map((it) => [it.id, it]));
+  const responseItems = [];
+  const responseScores = [];
+  for (const [qid, ans] of latestPerQ) {
+    const item = eligibleById.get(qid);
+    if (!item) continue;
+    const verdict = judgeObjective({
+      question: item.question,
+      answer: ans,
+      attemptId: attempt.id,
+      examId: exam.id,
+      randomizeOptions: exam.randomizeOptions,
+    });
+    if (verdict == null) continue;
+    responseItems.push({ a: item.a, b: item.b });
+    responseScores.push(verdict ? 1 : 0);
+  }
+
+  // 4. Estimate ability. With zero responses, fall back to config.startDifficulty.
+  const { theta, se } = responseItems.length === 0
+    ? { theta: config.startDifficulty, se: Infinity }
+    : estimateAbility(responseItems, responseScores, { start: attempt.abilityEstimate ?? config.startDifficulty });
+
+  // 5. Persist running estimate on the attempt.
+  await prisma.examAttempt.update({
+    where: { id: attempt.id },
+    data: {
+      abilityEstimate: theta,
+      abilityStandardError: Number.isFinite(se) ? se : null,
+    },
+  });
+
+  // 6. Stopping rule.
+  const responseCount = responseScores.length;
+  const delivered = new Set(attempt.deliveredQuestionIds || []);
+  const remaining = eligible.filter((it) => !delivered.has(it.id));
+
+  const stop =
+    remaining.length === 0 ||
+    shouldStop({ responseCount, se, config });
+
+  if (stop) {
+    return res.json(new ApiResponse(200, {
+      done: true,
+      abilityEstimate: theta,
+      abilityStandardError: Number.isFinite(se) ? se : null,
+      deliveredCount: delivered.size,
+      responseCount,
+      reason: remaining.length === 0 ? 'pool_exhausted' :
+              responseCount >= config.maxQuestions ? 'max_questions' :
+              'precision_reached',
+    }, 'Adaptive test complete — submit to finalize.'));
+  }
+
+  // 7. Pick the next item.
+  const chosen = selectNextItem(remaining, theta, { randomesquePool: 5 });
+  if (!chosen) {
+    return res.json(new ApiResponse(200, {
+      done: true,
+      abilityEstimate: theta,
+      abilityStandardError: Number.isFinite(se) ? se : null,
+      deliveredCount: delivered.size,
+      reason: 'no_items',
+    }, 'No more items available'));
+  }
+
+  await prisma.examAttempt.update({
+    where: { id: attempt.id },
+    data: { deliveredQuestionIds: { push: chosen.id } },
+  });
+
+  // Strip correctAnswer before returning. Honor randomizeOptions on options as well.
+  const q = chosen.question;
+  const options = Array.isArray(q.options)
+    ? (exam.randomizeOptions ? shuffledOptionOrder(attempt.id, exam.id, q.id, q.options) : q.options)
+    : q.options;
+
+  return res.json(new ApiResponse(200, {
+    done: false,
+    deliveredCount: delivered.size + 1,
+    abilityEstimate: theta,
+    abilityStandardError: Number.isFinite(se) ? se : null,
+    information: chosen.information,
+    question: {
+      id: q.id,
+      questionText: q.questionText,
+      questionType: q.questionType,
+      difficultyLevel: q.difficultyLevel,
+      points: q.points,
+      options,
+      metadata: q.metadata,
+    },
+  }, 'Next question'));
 });

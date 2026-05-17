@@ -5,6 +5,10 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { logger } from '../utils/logger.js';
 import { autoGradeAttemptService } from '../services/grading.service.js';
 import { generateExamSummary } from '../services/examSummary.service.js';
+import { gradeEssayAnswer } from '../services/gemini.service.js';
+
+// Question types that go through AI / manual grading rather than auto-grading on correctAnswer match.
+const AI_GRADABLE_TYPES = new Set(['essay', 'short_answer', 'code']);
 
 function toNum(v) {
   if (v == null) return 0;
@@ -163,4 +167,227 @@ export const getAttemptResult = asyncHandler(async (req, res) => {
       answers,
     }, 'Success')
   );
+});
+
+// ---------- AI Essay Grading ----------
+
+// Recompute attempt totals from latest-per-question answers. Used after any grading write.
+async function recomputeAttemptTotals(attemptId) {
+  const allAnswers = await prisma.studentAnswer.findMany({
+    where: { attemptId },
+    include: { question: { select: { points: true } } },
+  });
+  const byQuestion = new Map();
+  for (const a of allAnswers) {
+    const existing = byQuestion.get(a.questionId);
+    if (!existing || isNewerAnswer(a, existing)) byQuestion.set(a.questionId, a);
+  }
+  let score = 0;
+  let maxScore = 0;
+  for (const a of byQuestion.values()) {
+    score += toNum(a.pointsAwarded);
+    maxScore += toNum(a.question?.points ?? 1);
+  }
+  const percentage = maxScore > 0 ? (score / maxScore) * 100 : 0;
+  await prisma.examAttempt.update({
+    where: { id: attemptId },
+    data: { score, maxScore, percentage, status: 'graded' },
+  });
+  return { score, maxScore, percentage };
+}
+
+// Authorize: only the exam creator or an admin may grade.
+function assertCanGrade(user, exam) {
+  if (user.role === 'admin') return;
+  if (exam.createdById === user.id) return;
+  throw new ApiError(403, 'Forbidden');
+}
+
+/** POST /api/v1/grading/answers/:answerId/ai-grade - Generate an AI grade suggestion for one answer. */
+export const aiGradeAnswer = asyncHandler(async (req, res) => {
+  const { answerId } = req.params;
+  const requestId = req.id || req.headers['x-request-id'];
+
+  const answer = await prisma.studentAnswer.findUnique({
+    where: { id: answerId },
+    include: {
+      question: true,
+      attempt: { include: { exam: { select: { id: true, createdById: true } } } },
+    },
+  });
+  if (!answer) throw new ApiError(404, 'Answer not found');
+  assertCanGrade(req.user, answer.attempt.exam);
+
+  if (!AI_GRADABLE_TYPES.has(answer.question.questionType)) {
+    throw new ApiError(400, `AI grading not supported for questionType=${answer.question.questionType}`);
+  }
+  const studentText = answer.answerText ?? (answer.answerData != null ? JSON.stringify(answer.answerData) : '');
+  const maxPoints = toNum(answer.question.points ?? 1);
+
+  let suggestion;
+  try {
+    suggestion = await gradeEssayAnswer({
+      questionText: answer.question.questionText,
+      rubric: answer.question.rubric,
+      studentAnswer: studentText,
+      maxPoints,
+      sampleAnswer: typeof answer.question.correctAnswer === 'string'
+        ? answer.question.correctAnswer
+        : (answer.question.correctAnswer?.value || answer.question.correctAnswer?.sampleAnswer || null),
+    });
+  } catch (err) {
+    if (err.code === 'GEMINI_NOT_CONFIGURED') {
+      throw new ApiError(503, 'AI grading is not configured. Set GEMINI_API_KEY.');
+    }
+    logger.error('AI grading failed', { requestId, answerId, error: err.message });
+    throw new ApiError(502, 'AI grading failed', err.message);
+  }
+
+  const record = await prisma.aIGradeSuggestion.create({
+    data: {
+      answerId,
+      model: suggestion.model,
+      suggestedPoints: suggestion.suggestedPoints,
+      maxPoints: suggestion.maxPoints,
+      suggestedFeedback: suggestion.suggestedFeedback,
+      perCriterionScores: suggestion.perCriterionScores,
+      confidence: suggestion.confidence,
+      rawResponse: { text: suggestion.rawResponse },
+    },
+  });
+
+  logger.info('AI grade generated', { requestId, answerId, suggestionId: record.id, confidence: suggestion.confidence });
+  res.status(200).json(new ApiResponse(200, record, 'AI grade generated'));
+});
+
+/** POST /api/v1/grading/attempts/:attemptId/ai-grade - Bulk-generate AI grades for all gradable answers in an attempt. */
+export const aiGradeAttempt = asyncHandler(async (req, res) => {
+  const { attemptId } = req.params;
+  const requestId = req.id || req.headers['x-request-id'];
+
+  const attempt = await prisma.examAttempt.findUnique({
+    where: { id: attemptId },
+    include: { exam: { select: { id: true, createdById: true } } },
+  });
+  if (!attempt) throw new ApiError(404, 'Attempt not found');
+  assertCanGrade(req.user, attempt.exam);
+
+  const answers = await prisma.studentAnswer.findMany({
+    where: { attemptId },
+    include: { question: true },
+  });
+  // Latest version per question, only AI-gradable types.
+  const byQuestion = new Map();
+  for (const a of answers) {
+    if (!AI_GRADABLE_TYPES.has(a.question.questionType)) continue;
+    const existing = byQuestion.get(a.questionId);
+    if (!existing || isNewerAnswer(a, existing)) byQuestion.set(a.questionId, a);
+  }
+
+  const results = [];
+  for (const a of byQuestion.values()) {
+    const studentText = a.answerText ?? (a.answerData != null ? JSON.stringify(a.answerData) : '');
+    const maxPoints = toNum(a.question.points ?? 1);
+    try {
+      const suggestion = await gradeEssayAnswer({
+        questionText: a.question.questionText,
+        rubric: a.question.rubric,
+        studentAnswer: studentText,
+        maxPoints,
+      });
+      const record = await prisma.aIGradeSuggestion.create({
+        data: {
+          answerId: a.id,
+          model: suggestion.model,
+          suggestedPoints: suggestion.suggestedPoints,
+          maxPoints: suggestion.maxPoints,
+          suggestedFeedback: suggestion.suggestedFeedback,
+          perCriterionScores: suggestion.perCriterionScores,
+          confidence: suggestion.confidence,
+          rawResponse: { text: suggestion.rawResponse },
+        },
+      });
+      results.push({ answerId: a.id, suggestionId: record.id, status: 'ok', confidence: suggestion.confidence });
+    } catch (err) {
+      if (err.code === 'GEMINI_NOT_CONFIGURED') {
+        throw new ApiError(503, 'AI grading is not configured. Set GEMINI_API_KEY.');
+      }
+      logger.error('AI grading failed (bulk)', { requestId, answerId: a.id, error: err.message });
+      await prisma.aIGradeSuggestion.create({
+        data: {
+          answerId: a.id,
+          model: 'unknown',
+          suggestedPoints: 0,
+          maxPoints,
+          suggestedFeedback: '',
+          perCriterionScores: [],
+          errorMessage: err.message?.slice(0, 500) || 'unknown error',
+        },
+      }).catch(() => {});
+      results.push({ answerId: a.id, status: 'error', error: err.message });
+    }
+  }
+
+  res.status(200).json(new ApiResponse(200, { attemptId, results }, 'AI bulk grading complete'));
+});
+
+/** POST /api/v1/grading/ai-suggestions/:suggestionId/accept - Accept (optionally edit) an AI grade. */
+export const acceptAIGrade = asyncHandler(async (req, res) => {
+  const { suggestionId } = req.params;
+  const { pointsAwarded, feedback } = req.body; // both optional overrides
+  const requestId = req.id || req.headers['x-request-id'];
+
+  const suggestion = await prisma.aIGradeSuggestion.findUnique({
+    where: { id: suggestionId },
+    include: {
+      answer: {
+        include: {
+          question: { select: { points: true, questionType: true } },
+          attempt: { include: { exam: { select: { id: true, createdById: true } } } },
+        },
+      },
+    },
+  });
+  if (!suggestion) throw new ApiError(404, 'AI grade suggestion not found');
+  assertCanGrade(req.user, suggestion.answer.attempt.exam);
+
+  const maxPoints = toNum(suggestion.answer.question.points ?? 1);
+  const rawPoints = pointsAwarded === undefined ? toNum(suggestion.suggestedPoints) : Number(pointsAwarded);
+  if (!Number.isFinite(rawPoints) || rawPoints < 0) {
+    throw new ApiError(400, 'pointsAwarded must be a non-negative number');
+  }
+  const finalPoints = Math.min(maxPoints, rawPoints);
+  const finalFeedback = feedback === undefined ? suggestion.suggestedFeedback : (feedback == null ? null : String(feedback));
+
+  await prisma.$transaction([
+    prisma.studentAnswer.update({
+      where: { id: suggestion.answerId },
+      data: { pointsAwarded: finalPoints, feedback: finalFeedback, isCorrect: finalPoints >= maxPoints },
+    }),
+    prisma.aIGradeSuggestion.update({
+      where: { id: suggestionId },
+      data: { acceptedById: req.user.id, acceptedAt: new Date() },
+    }),
+  ]);
+
+  const totals = await recomputeAttemptTotals(suggestion.answer.attemptId);
+  logger.info('AI grade accepted', { requestId, suggestionId, answerId: suggestion.answerId, userId: req.user.id });
+  res.status(200).json(new ApiResponse(200, { ...totals, suggestionId, answerId: suggestion.answerId }, 'Accepted'));
+});
+
+/** GET /api/v1/grading/answers/:answerId/ai-suggestions - List AI suggestions for an answer (latest first). */
+export const listAIGradeSuggestions = asyncHandler(async (req, res) => {
+  const { answerId } = req.params;
+  const answer = await prisma.studentAnswer.findUnique({
+    where: { id: answerId },
+    include: { attempt: { include: { exam: { select: { id: true, createdById: true } } } } },
+  });
+  if (!answer) throw new ApiError(404, 'Answer not found');
+  assertCanGrade(req.user, answer.attempt.exam);
+
+  const suggestions = await prisma.aIGradeSuggestion.findMany({
+    where: { answerId },
+    orderBy: { createdAt: 'desc' },
+  });
+  res.status(200).json(new ApiResponse(200, suggestions, 'OK'));
 });

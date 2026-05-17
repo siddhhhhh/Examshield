@@ -52,6 +52,12 @@ const ExamBuilder = () => {
     randomizeOptions: true,
     allowReview: false,
     gracePeriod: 5,
+    // CAT / IRT (defaults preserve fixed-mode behaviour).
+    deliveryMode: "fixed" as "fixed" | "random_pool" | "adaptive",
+    adaptiveMin: 5,
+    adaptiveMax: 25,
+    adaptiveTargetSE: 0.3,
+    adaptiveStartDifficulty: 0,
   });
 
   const [questionBanks, setQuestionBanks] = useState<ApiQuestionBank[]>([]);
@@ -195,6 +201,13 @@ const ExamBuilder = () => {
         randomizeQuestions: formData.randomizeQuestions,
         randomizeOptions: formData.randomizeOptions,
         settings,
+        deliveryMode: formData.deliveryMode,
+        adaptiveConfig: formData.deliveryMode === "adaptive" ? {
+          minQuestions: formData.adaptiveMin,
+          maxQuestions: formData.adaptiveMax,
+          targetStandardError: formData.adaptiveTargetSE,
+          startDifficulty: formData.adaptiveStartDifficulty,
+        } : undefined,
       });
       if (byDifficulty) {
         await api.updateExam(accessToken, created.id, { isPublished: true });
@@ -576,6 +589,72 @@ const ExamBuilder = () => {
                         <p className="text-xs text-muted-foreground mt-1">Add extra time for students with special needs after publishing the exam.</p>
                       </div>
                     </div>
+                  </div>
+
+                  {/* Delivery mode (CAT) */}
+                  <div className="p-4 rounded-xl bg-muted/50 space-y-3">
+                    <div>
+                      <p className="font-medium text-foreground">Delivery mode</p>
+                      <p className="text-xs text-muted-foreground">How the exam serves questions to each student.</p>
+                    </div>
+                    <select
+                      value={formData.deliveryMode}
+                      onChange={(e) => setFormData({ ...formData, deliveryMode: e.target.value as "fixed" | "random_pool" | "adaptive" })}
+                      className="w-full h-10 px-3 bg-background border border-input rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="fixed">Fixed — all attached questions, shuffled per attempt</option>
+                      <option value="adaptive">Adaptive (CAT) — IRT-driven, one question at a time</option>
+                    </select>
+
+                    {formData.deliveryMode === "adaptive" && (
+                      <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-3">
+                        <p className="text-xs text-muted-foreground">
+                          Adaptive mode requires <strong>calibrated</strong> objective questions (multiple_choice / true_false).
+                          Run calibration after a cohort has finished a non-adaptive attempt to fit the (difficulty, discrimination) parameters.
+                          Students will receive items one at a time and cannot go back — this is required for IRT.
+                        </p>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-xs text-muted-foreground">Min questions</label>
+                            <input
+                              type="number" min={1} max={100}
+                              value={formData.adaptiveMin}
+                              onChange={(e) => setFormData({ ...formData, adaptiveMin: Math.max(1, Number(e.target.value) || 1) })}
+                              className="w-full h-9 px-3 bg-background border border-input rounded-md text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Max questions</label>
+                            <input
+                              type="number" min={1} max={100}
+                              value={formData.adaptiveMax}
+                              onChange={(e) => setFormData({ ...formData, adaptiveMax: Math.max(formData.adaptiveMin, Number(e.target.value) || 1) })}
+                              className="w-full h-9 px-3 bg-background border border-input rounded-md text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Target SE (precision)</label>
+                            <input
+                              type="number" min={0.05} max={1} step={0.05}
+                              value={formData.adaptiveTargetSE}
+                              onChange={(e) => setFormData({ ...formData, adaptiveTargetSE: Math.max(0.05, Number(e.target.value) || 0.3) })}
+                              className="w-full h-9 px-3 bg-background border border-input rounded-md text-sm"
+                            />
+                            <p className="text-[10px] text-muted-foreground mt-1">Stop early once ability estimate is this precise. Lower = more questions.</p>
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Start difficulty (θ)</label>
+                            <input
+                              type="number" min={-3} max={3} step={0.1}
+                              value={formData.adaptiveStartDifficulty}
+                              onChange={(e) => setFormData({ ...formData, adaptiveStartDifficulty: Number(e.target.value) || 0 })}
+                              className="w-full h-9 px-3 bg-background border border-input rounded-md text-sm"
+                            />
+                            <p className="text-[10px] text-muted-foreground mt-1">0 = average. Negative = start easy, positive = start hard.</p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>

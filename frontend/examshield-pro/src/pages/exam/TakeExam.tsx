@@ -31,7 +31,9 @@ import { exitFullscreen } from "@/utils/fullscreenUtils";
 import { useToast } from "@/hooks/use-toast";
 
 import * as attemptsApi from "@/lib/api";
+import { getSocket, closeSocket } from "@/lib/socket";
 import type { Exam, Question } from "@/data/mockData";
+import AdaptiveTakeExam from "@/pages/exam/AdaptiveTakeExam";
 
 function mapAttemptQuestionsToQuestions(
   items: attemptsApi.AttemptQuestionItem[],
@@ -103,6 +105,9 @@ const TakeExam = () => {
   const { toast } = useToast();
   const answerVersionRef = useRef<Record<string, number>>({});
   const [backendAttemptId, setBackendAttemptId] = useState<string | null>(null);
+  // CAT branch: when populated, the entire linear UI is skipped and AdaptiveTakeExam takes over.
+  const [adaptiveExam, setAdaptiveExam] = useState<attemptsApi.ApiExam | null>(null);
+  const [adaptiveRemainingSec, setAdaptiveRemainingSec] = useState(0);
 
   const clientAttemptId = `live-${id}-${user?.id || "anon"}`;
   const [attemptId, setAttemptId] = useState(clientAttemptId);
@@ -256,6 +261,28 @@ const TakeExam = () => {
     }
   }, [backendAttemptId]);
 
+  // ── Live presence: announce ourselves to instructors via /student socket ─
+  // The instructor Monitor relies on this for the "online students" snapshot.
+  // Best-effort; failure is silent.
+  useEffect(() => {
+    if (!accessToken || !id || !backendAttemptId) return;
+    const socket = getSocket("student", accessToken);
+    const emitJoin = () => socket.emit("join_exam", id, () => { /* ignore ack */ });
+    if (socket.connected) emitJoin();
+    socket.on("connect", emitJoin);
+    return () => {
+      socket.off("connect", emitJoin);
+      // Don't disconnect the singleton — other tabs/pages may use it.
+      // Disconnect on full unmount of the exam-taking session below (on submit / leave).
+    };
+  }, [accessToken, id, backendAttemptId]);
+
+  // On unmount of the exam page (submit or navigate away), close the student socket so
+  // the server fires `presence offline` for this student.
+  useEffect(() => {
+    return () => closeSocket("student");
+  }, []);
+
   // ── Non-API: init from Redux (no token or already have preStartExam) ─
   useEffect(() => {
     if (examStatus !== "idle" || !id || accessToken || hasInitialized.current) return;
@@ -397,6 +424,17 @@ const TakeExam = () => {
       }
     };
   }, [examStatus, dispatch]);
+
+  // ── CAT branch: render the adaptive runner instead of the linear UI ──
+  if (adaptiveExam && backendAttemptId) {
+    return (
+      <AdaptiveTakeExam
+        attemptId={backendAttemptId}
+        exam={adaptiveExam}
+        initialRemainingSeconds={adaptiveRemainingSec}
+      />
+    );
+  }
 
   // ── Pre-exam permission gate ──────────────────────────────
   if (!proctoringReady && currentExam && questions.length > 0) {
@@ -589,12 +627,21 @@ const TakeExam = () => {
                 try {
                   const attempt = await attemptsApi.startAttempt(accessToken, id);
                   setBackendAttemptId(attempt.id);
-                  const qList = await attemptsApi.getAttemptQuestions(accessToken, attempt.id);
-                  const mappedQuestions = mapAttemptQuestionsToQuestions(qList, attempt.examId);
-                  const exam = attemptToExam(attempt);
-                  dispatch(startExam({ exam, questions: mappedQuestions }));
-                  setProctoringReady(true);
-                  setPreStartExam(null);
+
+                  // CAT branch — skip the linear questions fetch entirely.
+                  if (attempt.exam?.deliveryMode === "adaptive") {
+                    const totalMin = attempt.allocatedDurationMinutes + (attempt.timeExtensionsMinutes ?? 0);
+                    setAdaptiveRemainingSec(totalMin * 60);
+                    setAdaptiveExam(attempt.exam as attemptsApi.ApiExam);
+                    setPreStartExam(null);
+                  } else {
+                    const qList = await attemptsApi.getAttemptQuestions(accessToken, attempt.id);
+                    const mappedQuestions = mapAttemptQuestionsToQuestions(qList, attempt.examId);
+                    const exam = attemptToExam(attempt);
+                    dispatch(startExam({ exam, questions: mappedQuestions }));
+                    setProctoringReady(true);
+                    setPreStartExam(null);
+                  }
                 } catch (e) {
                   setApiInitError(e instanceof Error ? e.message : "Failed to start exam");
                 } finally {

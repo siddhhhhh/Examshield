@@ -49,6 +49,7 @@ function apiQuestionToQuestion(q: ApiQuestion, questionBankId: string): Question
     correctAnswer: typeof q.correctAnswer === "number" ? q.correctAnswer : 0,
     difficulty: DIFF_UI(q.difficultyLevel),
     points: Number(q.points),
+    rubric: Array.isArray(q.rubric) ? q.rubric : undefined,
   };
 }
 
@@ -163,6 +164,7 @@ const QuestionBank = () => {
             points: question.points,
             options: question.options ?? undefined,
             correctAnswer: question.correctAnswer,
+            rubric: question.rubric && question.rubric.length > 0 ? question.rubric : null,
           });
           toast({ title: "Question updated" });
         } else {
@@ -174,6 +176,7 @@ const QuestionBank = () => {
             points: question.points,
             options: question.options ?? undefined,
             correctAnswer: question.correctAnswer,
+            rubric: question.rubric && question.rubric.length > 0 ? question.rubric : null,
           });
           toast({ title: "Question added", description: "New question has been added to the bank." });
         }

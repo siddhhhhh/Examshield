@@ -1,4 +1,5 @@
 import prisma from '../db/connection.js';
+import { publishViolation } from '../realtime/publisher.js';
 
 const DEFAULT_RESUME_THRESHOLD = 10;
 const SEVERITY_MAP = {
@@ -20,7 +21,7 @@ const SEVERITY_MAP = {
  */
 export async function createViolation({ attemptId, violationType, severity, details = {} }) {
   const severityValue = severity ?? SEVERITY_MAP[violationType] ?? 'low';
-  return prisma.integrityViolation.create({
+  const violation = await prisma.integrityViolation.create({
     data: {
       attemptId,
       violationType,
@@ -29,6 +30,9 @@ export async function createViolation({ attemptId, violationType, severity, deta
       autoDetected: true,
     },
   });
+  // Fire-and-forget realtime fan-out. publishViolation never throws.
+  publishViolation(violation);
+  return violation;
 }
 
 /**

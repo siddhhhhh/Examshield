@@ -95,11 +95,14 @@ export const getQuestionStatistics = asyncHandler(async (req, res) => {
       questionId: eq.questionId,
       examId,
       orderIndex: eq.orderIndex,
+      questionText: eq.question?.questionText ?? null,
+      questionType: eq.question?.questionType ?? null,
       totalAttempts: s ? s.totalAttempts : 0,
       correctAttempts: s ? s.correctAttempts : 0,
       averageTimeSeconds: s?.averageTimeSeconds ?? null,
       difficultyIndex: s?.difficultyIndex ?? null,
       discriminationIndex: s?.discriminationIndex ?? null,
+      calibratedAt: s?.calibratedAt ?? null,
     };
   });
   res.status(200).json(new ApiResponse(200, list, 'Success'));

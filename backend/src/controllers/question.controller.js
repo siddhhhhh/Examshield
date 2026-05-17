@@ -55,9 +55,24 @@ export const listQuestions = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, { questions, total, page: pageNum, limit: limitNum }, 'Success'));
 });
 
+// Normalize a rubric payload to an array of {criterion, description, maxPoints} or throw 400.
+function normalizeRubric(raw) {
+  if (raw == null) return null;
+  if (!Array.isArray(raw)) throw new ApiError(400, 'rubric must be an array');
+  return raw.map((c, i) => {
+    if (!c || typeof c !== 'object') throw new ApiError(400, `rubric[${i}] must be an object`);
+    const criterion = String(c.criterion || '').trim();
+    const description = String(c.description || '').trim();
+    const maxPoints = Number(c.maxPoints);
+    if (!criterion) throw new ApiError(400, `rubric[${i}].criterion is required`);
+    if (!Number.isFinite(maxPoints) || maxPoints < 0) throw new ApiError(400, `rubric[${i}].maxPoints must be a non-negative number`);
+    return { criterion, description, maxPoints };
+  });
+}
+
 /** POST /api/v1/questions - Create question */
 export const createQuestion = asyncHandler(async (req, res) => {
-  const { questionBankId, questionText, questionType, difficultyLevel, points, options, correctAnswer, metadata } = req.body;
+  const { questionBankId, questionText, questionType, difficultyLevel, points, options, correctAnswer, metadata, rubric } = req.body;
   if (!questionBankId || !questionText || !questionType) {
     throw new ApiError(400, 'questionBankId, questionText, and questionType are required');
   }
@@ -70,6 +85,7 @@ export const createQuestion = asyncHandler(async (req, res) => {
     throw new ApiError(403, 'Forbidden');
   }
   const pointsVal = points != null ? Number(points) : 1;
+  const normalizedRubric = rubric === undefined ? undefined : normalizeRubric(rubric);
   const data = {
     questionBankId,
     questionText: String(questionText).trim(),
@@ -79,6 +95,7 @@ export const createQuestion = asyncHandler(async (req, res) => {
     options: options != null ? options : undefined,
     correctAnswer: correctAnswer != null ? correctAnswer : undefined,
     metadata: metadata != null ? metadata : undefined,
+    rubric: normalizedRubric === undefined ? undefined : normalizedRubric,
   };
   const question = await prisma.questions.create({
     data,
@@ -112,7 +129,7 @@ export const updateQuestion = asyncHandler(async (req, res) => {
   if (!canAccessQuestionBank(bank, req.user.id, req.user.role)) {
     throw new ApiError(403, 'Forbidden');
   }
-  const { questionText, questionType, difficultyLevel, points, options, correctAnswer, metadata } = req.body;
+  const { questionText, questionType, difficultyLevel, points, options, correctAnswer, metadata, rubric } = req.body;
   const data = {};
   if (questionText !== undefined) data.questionText = String(questionText).trim();
   if (questionType !== undefined) {
@@ -124,6 +141,7 @@ export const updateQuestion = asyncHandler(async (req, res) => {
   if (options !== undefined) data.options = options;
   if (correctAnswer !== undefined) data.correctAnswer = correctAnswer;
   if (metadata !== undefined) data.metadata = metadata;
+  if (rubric !== undefined) data.rubric = rubric === null ? null : normalizeRubric(rubric);
   const updated = await prisma.questions.update({
     where: { id },
     data,

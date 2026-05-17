@@ -16,7 +16,7 @@ import {
 import {
   Users, FileText, ChevronRight, CheckCircle, XCircle,
   ArrowLeft, BookOpen, MessageSquare, Search, Filter, X,
-  Save, PenLine, AlertCircle, Loader2,
+  Save, PenLine, AlertCircle, Loader2, Sparkles, Check,
 } from "lucide-react";
 import { useAppSelector } from "@/hooks/useAppDispatch";
 import { staggerContainer, fadeInUp } from "@/lib/animations";
@@ -54,6 +54,11 @@ const StudentResponses = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterExamId, setFilterExamId] = useState<string>("all");
+
+  // AI grading state. aiSuggestions is keyed by answerId.
+  const [aiSuggestions, setAiSuggestions] = useState<Record<string, api.AIGradeSuggestion | null>>({});
+  const [aiBusyAnswer, setAiBusyAnswer] = useState<Record<string, boolean>>({});
+  const [aiBulkBusy, setAiBulkBusy] = useState(false);
 
   const fetchExams = useCallback(async () => {
     if (!accessToken) {
@@ -122,6 +127,25 @@ const StudentResponses = () => {
       }
       setManualScores(scores);
       setManualFeedback(feedback);
+
+      // Hydrate any existing AI suggestions for essay/short_answer answers (latest per answer).
+      const essayAnswerIds = result.answers
+        .filter((a) => a.questionType === "essay" || a.questionType === "short_answer" || a.questionType === "code")
+        .map((a) => a.id);
+      if (essayAnswerIds.length > 0) {
+        const next: Record<string, api.AIGradeSuggestion | null> = {};
+        await Promise.all(essayAnswerIds.map(async (id) => {
+          try {
+            const list = await api.listAIGradeSuggestions(accessToken, id);
+            next[id] = list[0] ?? null; // server returns newest-first
+          } catch {
+            next[id] = null;
+          }
+        }));
+        setAiSuggestions(next);
+      } else {
+        setAiSuggestions({});
+      }
     } catch (e) {
       toast({ title: "Failed to load attempt result", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
     } finally {
@@ -219,6 +243,61 @@ const StudentResponses = () => {
       toast({ title: "Failed to save grades", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleGenerateAIGrade = async (answerId: string) => {
+    if (!accessToken) return;
+    setAiBusyAnswer((p) => ({ ...p, [answerId]: true }));
+    try {
+      const suggestion = await api.generateAIGradeForAnswer(accessToken, answerId);
+      setAiSuggestions((p) => ({ ...p, [answerId]: suggestion }));
+      toast({ title: "AI grade ready", description: `Suggested ${suggestion.suggestedPoints}/${suggestion.maxPoints} (confidence ${(Number(suggestion.confidence) || 0).toFixed(2)})` });
+    } catch (e) {
+      toast({ title: "AI grading failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setAiBusyAnswer((p) => ({ ...p, [answerId]: false }));
+    }
+  };
+
+  const handleAcceptAIGrade = async (suggestion: api.AIGradeSuggestion) => {
+    if (!accessToken) return;
+    setAiBusyAnswer((p) => ({ ...p, [suggestion.answerId]: true }));
+    try {
+      // Honor any manual override the instructor has already typed in.
+      const pointsOverride = manualScores[suggestion.answerId];
+      const feedbackOverride = manualFeedback[suggestion.answerId];
+      await api.acceptAIGrade(accessToken, suggestion.id, {
+        pointsAwarded: pointsOverride !== undefined ? pointsOverride : Number(suggestion.suggestedPoints),
+        feedback: feedbackOverride !== undefined ? feedbackOverride : suggestion.suggestedFeedback,
+      });
+      toast({ title: "Grade saved ✓", description: "AI suggestion accepted." });
+      void fetchAttemptResult();
+    } catch (e) {
+      toast({ title: "Failed to accept AI grade", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setAiBusyAnswer((p) => ({ ...p, [suggestion.answerId]: false }));
+    }
+  };
+
+  const handleBulkAIGrade = async () => {
+    if (!accessToken || !selectedAttemptId) return;
+    setAiBulkBusy(true);
+    try {
+      const res = await api.bulkAIGradeAttempt(accessToken, selectedAttemptId);
+      const ok = res.results.filter((r) => r.status === "ok").length;
+      const failed = res.results.length - ok;
+      toast({
+        title: "AI bulk grading complete",
+        description: `${ok} graded${failed > 0 ? `, ${failed} failed` : ""}.`,
+        variant: failed > 0 ? "destructive" : undefined,
+      });
+      // Reload to pick up the new suggestions per answer.
+      void fetchAttemptResult();
+    } catch (e) {
+      toast({ title: "Bulk AI grading failed", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setAiBulkBusy(false);
     }
   };
 
@@ -488,6 +567,19 @@ const StudentResponses = () => {
                 {essayAnswers.filter((a) => a.pointsAwarded == null).length} essay/text question{essayAnswers.filter((a) => a.pointsAwarded == null).length !== 1 ? "s" : ""} need{essayAnswers.filter((a) => a.pointsAwarded == null).length === 1 ? "s" : ""} instructor scoring.
               </p>
             </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={aiBulkBusy}
+              onClick={handleBulkAIGrade}
+              className="border-accent/40 text-accent hover:bg-accent/10"
+            >
+              {aiBulkBusy ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> AI grading…</>
+              ) : (
+                <><Sparkles className="h-4 w-4 mr-2" /> AI grade all</>
+              )}
+            </Button>
           </motion.div>
         )}
 
@@ -620,6 +712,116 @@ const StudentResponses = () => {
                               className="min-h-[100px] text-sm resize-none focus:ring-accent"
                             />
                           </div>
+
+                          {/* AI grading panel */}
+                          {(() => {
+                            const suggestion = aiSuggestions[answer.id] ?? null;
+                            const busy = !!aiBusyAnswer[answer.id];
+                            return (
+                              <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 space-y-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <Sparkles className="h-4 w-4 text-primary" />
+                                    <span className="text-xs font-medium uppercase tracking-wide text-primary">AI grade suggestion</span>
+                                    {suggestion?.confidence != null && (
+                                      <Badge variant="outline" className="text-[10px]">
+                                        confidence {Number(suggestion.confidence).toFixed(2)}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={busy}
+                                    onClick={() => handleGenerateAIGrade(answer.id)}
+                                    className="h-7"
+                                  >
+                                    {busy ? (
+                                      <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Grading…</>
+                                    ) : suggestion ? (
+                                      <><Sparkles className="h-3.5 w-3.5 mr-1.5" /> Regenerate</>
+                                    ) : (
+                                      <><Sparkles className="h-3.5 w-3.5 mr-1.5" /> Generate AI grade</>
+                                    )}
+                                  </Button>
+                                </div>
+
+                                {suggestion?.errorMessage && (
+                                  <p className="text-xs text-destructive">AI grading error: {suggestion.errorMessage}</p>
+                                )}
+
+                                {suggestion && !suggestion.errorMessage && (
+                                  <>
+                                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                                      <span className="font-medium text-foreground">
+                                        Suggested: {Number(suggestion.suggestedPoints)} / {Number(suggestion.maxPoints)}
+                                      </span>
+                                      {suggestion.acceptedAt && (
+                                        <Badge variant="outline" className="text-[10px] text-success border-success/30">
+                                          Accepted {new Date(suggestion.acceptedAt).toLocaleString()}
+                                        </Badge>
+                                      )}
+                                    </div>
+
+                                    {Array.isArray(suggestion.perCriterionScores) && suggestion.perCriterionScores.length > 0 && (
+                                      <div className="space-y-2">
+                                        {suggestion.perCriterionScores.map((c, idx) => (
+                                          <div key={idx} className="rounded border border-border bg-background/50 px-3 py-2">
+                                            <div className="flex items-center justify-between gap-2 mb-1">
+                                              <span className="text-xs font-medium text-foreground">{c.criterion}</span>
+                                              <span className="text-xs text-muted-foreground">
+                                                {Number(c.points)} / {Number(c.maxPoints)}
+                                              </span>
+                                            </div>
+                                            {c.reasoning && (
+                                              <p className="text-xs text-muted-foreground leading-snug">{c.reasoning}</p>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    {suggestion.suggestedFeedback && (
+                                      <div className="rounded border border-border bg-background/50 px-3 py-2">
+                                        <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Suggested feedback</p>
+                                        <p className="text-xs text-foreground whitespace-pre-wrap leading-relaxed">{suggestion.suggestedFeedback}</p>
+                                      </div>
+                                    )}
+
+                                    <div className="flex flex-wrap gap-2">
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          // Copy suggestion into manual fields so the instructor can tweak before saving.
+                                          setManualScores((p) => ({ ...p, [answer.id]: Number(suggestion.suggestedPoints) }));
+                                          setManualFeedback((p) => ({ ...p, [answer.id]: suggestion.suggestedFeedback || "" }));
+                                        }}
+                                      >
+                                        <PenLine className="h-3.5 w-3.5 mr-1.5" /> Copy to fields
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        disabled={busy || !!suggestion.acceptedAt}
+                                        onClick={() => handleAcceptAIGrade(suggestion)}
+                                        className="gradient-primary text-primary-foreground border-0"
+                                      >
+                                        <Check className="h-3.5 w-3.5 mr-1.5" />
+                                        {suggestion.acceptedAt ? "Already accepted" : "Accept AI grade"}
+                                      </Button>
+                                    </div>
+                                  </>
+                                )}
+
+                                {!suggestion && !busy && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Generate an AI suggestion to see rubric-aligned per-criterion scoring and feedback.
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>

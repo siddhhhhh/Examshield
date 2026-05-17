@@ -179,4 +179,145 @@ Output only the JSON array.`;
   return parsed.slice(0, Math.min(count, 25));
 }
 
+/**
+ * Grade a single essay / short-answer / code answer against a rubric using Gemini.
+ *
+ * @param {Object} opts
+ * @param {string} opts.questionText - The question prompt (may include markdown)
+ * @param {Array}  [opts.rubric]     - Array of { criterion, description, maxPoints }. If omitted, a single
+ *                                     "Overall quality" criterion worth maxPoints is used.
+ * @param {string} opts.studentAnswer - The student's response text
+ * @param {number} opts.maxPoints     - Total points the question is worth (used when no rubric provided
+ *                                     and as a sanity cap on the suggested total)
+ * @param {string} [opts.sampleAnswer] - Optional reference / model answer to anchor grading
+ *
+ * @returns {Promise<{
+ *   suggestedPoints: number,
+ *   maxPoints: number,
+ *   suggestedFeedback: string,
+ *   perCriterionScores: Array<{ criterion: string, points: number, maxPoints: number, reasoning: string }>,
+ *   confidence: number,
+ *   model: string,
+ *   rawResponse: string
+ * }>}
+ */
+export async function gradeEssayAnswer(opts) {
+  const { questionText, rubric, studentAnswer, maxPoints, sampleAnswer } = opts;
+  if (!questionText || typeof questionText !== 'string') {
+    throw new Error('questionText is required');
+  }
+  if (typeof studentAnswer !== 'string') {
+    throw new Error('studentAnswer must be a string');
+  }
+  const totalMax = Number(maxPoints);
+  if (!Number.isFinite(totalMax) || totalMax <= 0) {
+    throw new Error('maxPoints must be a positive number');
+  }
+
+  // Normalize rubric: if none provided, treat the whole question as one criterion.
+  const effectiveRubric = Array.isArray(rubric) && rubric.length > 0
+    ? rubric.map((c) => ({
+        criterion: String(c.criterion || 'Criterion'),
+        description: String(c.description || ''),
+        maxPoints: Number(c.maxPoints) || 0,
+      })).filter((c) => c.maxPoints > 0)
+    : [{ criterion: 'Overall quality', description: 'Correctness, clarity, completeness.', maxPoints: totalMax }];
+
+  // Sanity check: rubric totals must add up to maxPoints (within rounding). If not, rescale.
+  const rubricSum = effectiveRubric.reduce((s, c) => s + c.maxPoints, 0);
+  if (rubricSum > 0 && Math.abs(rubricSum - totalMax) > 0.01) {
+    const k = totalMax / rubricSum;
+    effectiveRubric.forEach((c) => { c.maxPoints = Math.round(c.maxPoints * k * 100) / 100; });
+  }
+
+  const ai = getClient();
+  const rubricBlock = effectiveRubric
+    .map((c, i) => `${i + 1}. **${c.criterion}** (max ${c.maxPoints} points): ${c.description}`)
+    .join('\n');
+  const sampleBlock = sampleAnswer && String(sampleAnswer).trim()
+    ? `\n\nReference / sample answer (for your eyes only — do not penalize for wording differences):\n---\n${String(sampleAnswer).trim()}\n---`
+    : '';
+
+  const prompt = `You are an experienced exam grader. Grade the student's answer strictly against the rubric.
+
+Question:
+---
+${questionText}
+---
+
+Rubric:
+${rubricBlock}
+${sampleBlock}
+
+Student's answer:
+---
+${studentAnswer || '(empty)'}
+---
+
+Grading rules:
+- Award points per criterion, never exceeding that criterion's max.
+- Be fair but consistent. Reward partial understanding.
+- If the answer is empty or off-topic, award 0 and explain why.
+- "confidence" reflects how certain you are in the grade (0.0 - 1.0). Lower it for ambiguous answers, novel approaches, or rubric items you cannot fully verify.
+- "suggestedFeedback" should be 1-3 sentences addressed to the student, mentioning what was good and what to improve.
+- Per-criterion "reasoning" should be 1-2 sentences quoting or referencing the answer.
+
+Return a single valid JSON object only, no other text:
+{
+  "perCriterionScores": [
+    { "criterion": "<exact criterion name>", "points": <number>, "maxPoints": <number>, "reasoning": "<1-2 sentences>" }
+  ],
+  "suggestedPoints": <number, sum of per-criterion points, capped at ${totalMax}>,
+  "suggestedFeedback": "<1-3 sentences to student>",
+  "confidence": <number 0.0 - 1.0>
+}
+
+Output only the JSON object.`;
+
+  const text = await generateText(ai, prompt);
+
+  // Strip code fences / leading prose, parse defensively.
+  const cleaned = text.replace(/^[\s\S]*?\{/, '{').replace(/\}[\s\S]*$/s, '}');
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    parsed = JSON.parse(text.replace(/```json?\s*/g, '').replace(/```/g, '').trim());
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Gemini did not return a valid grading object');
+  }
+
+  // Normalize + clamp.
+  const perCriterionScores = Array.isArray(parsed.perCriterionScores) ? parsed.perCriterionScores : [];
+  const normalizedScores = effectiveRubric.map((rc) => {
+    const match = perCriterionScores.find((s) => String(s?.criterion || '').toLowerCase() === rc.criterion.toLowerCase());
+    const raw = Number(match?.points);
+    const points = Number.isFinite(raw) ? Math.max(0, Math.min(rc.maxPoints, raw)) : 0;
+    return {
+      criterion: rc.criterion,
+      points,
+      maxPoints: rc.maxPoints,
+      reasoning: String(match?.reasoning || '').slice(0, 1000),
+    };
+  });
+
+  const summed = normalizedScores.reduce((s, c) => s + c.points, 0);
+  // Trust the sum of clamped per-criterion scores over the model's reported total.
+  const suggestedPoints = Math.max(0, Math.min(totalMax, Math.round(summed * 100) / 100));
+
+  const rawConfidence = Number(parsed.confidence);
+  const confidence = Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : 0.5;
+
+  return {
+    suggestedPoints,
+    maxPoints: totalMax,
+    suggestedFeedback: String(parsed.suggestedFeedback || '').slice(0, 2000),
+    perCriterionScores: normalizedScores,
+    confidence,
+    model: GEMINI_MODEL,
+    rawResponse: text,
+  };
+}
+
 export { QUESTION_TYPES, GEMINI_MODEL };

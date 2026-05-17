@@ -5,6 +5,10 @@ import {
   autoGradeAttempt,
   manualGradeAnswer,
   getAttemptResult,
+  aiGradeAnswer,
+  aiGradeAttempt,
+  acceptAIGrade,
+  listAIGradeSuggestions,
 } from '../controllers/grading.controller.js';
 
 const router = Router();
@@ -19,5 +23,12 @@ router.post('/attempts/:attemptId/grade', requireRole(['admin', 'instructor']), 
 
 // Manual grade: admin/instructor
 router.patch('/answers/:id', requireRole(['admin', 'instructor']), manualGradeAnswer);
+
+// AI grading: admin/instructor only
+const onlyGraders = requireRole(['admin', 'instructor']);
+router.post('/grading/answers/:answerId/ai-grade', onlyGraders, aiGradeAnswer);
+router.get('/grading/answers/:answerId/ai-suggestions', onlyGraders, listAIGradeSuggestions);
+router.post('/grading/attempts/:attemptId/ai-grade', onlyGraders, aiGradeAttempt);
+router.post('/grading/ai-suggestions/:suggestionId/accept', onlyGraders, acceptAIGrade);
 
 export default router;

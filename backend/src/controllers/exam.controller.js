@@ -151,6 +151,22 @@ export const listExams = asyncHandler(async (req, res) => {
 });
 
 /** POST /api/v1/exams - Create exam */
+const VALID_DELIVERY_MODES = ['fixed', 'random_pool', 'adaptive'];
+
+function normalizeAdaptiveConfig(raw) {
+  if (raw == null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new ApiError(400, 'adaptiveConfig must be an object');
+  const out = {};
+  if (raw.minQuestions != null) out.minQuestions = Math.max(1, parseInt(raw.minQuestions, 10) || 5);
+  if (raw.maxQuestions != null) out.maxQuestions = Math.max(1, parseInt(raw.maxQuestions, 10) || 25);
+  if (raw.targetStandardError != null) out.targetStandardError = Math.max(0.01, Number(raw.targetStandardError) || 0.3);
+  if (raw.startDifficulty != null) out.startDifficulty = Number(raw.startDifficulty) || 0;
+  if (out.minQuestions != null && out.maxQuestions != null && out.maxQuestions < out.minQuestions) {
+    throw new ApiError(400, 'adaptiveConfig.maxQuestions must be >= minQuestions');
+  }
+  return out;
+}
+
 export const createExam = asyncHandler(async (req, res) => {
   const {
     title,
@@ -164,6 +180,8 @@ export const createExam = asyncHandler(async (req, res) => {
     passingScore,
     maxAttempts,
     settings,
+    deliveryMode,
+    adaptiveConfig,
   } = req.body;
   if (!title || !durationMinutes || !startTime || !endTime) {
     throw new ApiError(400, 'title, durationMinutes, startTime, endTime are required');
@@ -173,6 +191,11 @@ export const createExam = asyncHandler(async (req, res) => {
   if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
     throw new ApiError(400, 'Invalid startTime or endTime');
   }
+  if (deliveryMode != null && !VALID_DELIVERY_MODES.includes(deliveryMode)) {
+    throw new ApiError(400, `deliveryMode must be one of: ${VALID_DELIVERY_MODES.join(', ')}`);
+  }
+  const adaptiveCfg = normalizeAdaptiveConfig(adaptiveConfig);
+
   const exam = await prisma.exam.create({
     data: {
       title: String(title).trim(),
@@ -187,6 +210,8 @@ export const createExam = asyncHandler(async (req, res) => {
       passingScore: passingScore != null ? Number(passingScore) : null,
       maxAttempts: maxAttempts != null ? parseInt(maxAttempts, 10) : 1,
       settings: settings != null ? settings : {},
+      ...(deliveryMode ? { deliveryMode } : {}),
+      ...(adaptiveCfg ? { adaptiveConfig: adaptiveCfg } : {}),
     },
     include: { createdBy: { select: { id: true, firstName: true, lastName: true } } },
   });
@@ -230,6 +255,8 @@ export const updateExam = asyncHandler(async (req, res) => {
     passingScore,
     maxAttempts,
     settings,
+    deliveryMode,
+    adaptiveConfig,
   } = req.body;
   const data = {};
   if (title !== undefined) data.title = String(title).trim();
@@ -243,6 +270,16 @@ export const updateExam = asyncHandler(async (req, res) => {
   if (passingScore !== undefined) data.passingScore = passingScore == null ? null : Number(passingScore);
   if (maxAttempts !== undefined) data.maxAttempts = parseInt(maxAttempts, 10);
   if (settings !== undefined) data.settings = settings;
+  if (deliveryMode !== undefined) {
+    if (!VALID_DELIVERY_MODES.includes(deliveryMode)) {
+      throw new ApiError(400, `deliveryMode must be one of: ${VALID_DELIVERY_MODES.join(', ')}`);
+    }
+    data.deliveryMode = deliveryMode;
+  }
+  if (adaptiveConfig !== undefined) {
+    const adaptiveCfg = normalizeAdaptiveConfig(adaptiveConfig);
+    if (adaptiveCfg) data.adaptiveConfig = adaptiveCfg;
+  }
   if (typeof isPublished === 'boolean') {
     if (isPublished) {
       const settings = data.settings ?? exam.settings ?? {};
@@ -386,4 +423,25 @@ export const listExamQuestions = asyncHandler(async (req, res) => {
     };
   });
   res.status(200).json(new ApiResponse(200, list, 'Success'));
+});
+
+/**
+ * POST /api/v1/exams/:examId/calibrate
+ * Fit IRT (a, b) parameters from all completed attempts and write to QuestionStatistics.
+ * Intended to be run after a sizeable cohort has finished the exam; can be re-run as new
+ * attempts come in. Instructor/admin only.
+ */
+export const calibrateExamEndpoint = asyncHandler(async (req, res) => {
+  const { examId } = req.params;
+  const exam = await prisma.exam.findUnique({ where: { id: examId } });
+  if (!exam) throw new ApiError(404, 'Exam not found');
+  if (!canAccessExam(exam, req.user.id, req.user.role)) {
+    throw new ApiError(403, 'Forbidden');
+  }
+  const { calibrateExam } = await import('../services/irtCalibration.service.js');
+  const minResponses = req.body?.minResponses != null ? parseInt(req.body.minResponses, 10) : 10;
+  const result = await calibrateExam(examId, { minResponses: Math.max(2, minResponses) });
+  const requestId = req.id || req.headers['x-request-id'];
+  logger.info('Exam calibrated', { requestId, userId: req.user.id, resourceId: examId, calibrated: result.calibrated, skipped: result.skipped });
+  res.status(200).json(new ApiResponse(200, result, `Calibrated ${result.calibrated} item(s); skipped ${result.skipped}`));
 });

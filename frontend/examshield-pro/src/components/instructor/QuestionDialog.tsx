@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Trash2 } from "lucide-react";
-import { type Question } from "@/data/mockData";
+import { Plus, Trash2, Sparkles } from "lucide-react";
+import { type Question, type RubricCriterion } from "@/data/mockData";
 
 interface QuestionDialogProps {
   open: boolean;
@@ -64,6 +64,29 @@ export const QuestionDialog = ({ open, onOpenChange, question, onSave }: Questio
       correctAnswer: form.correctAnswer === index ? 0 : (form.correctAnswer as number) > index ? (form.correctAnswer as number) - 1 : form.correctAnswer,
     });
   };
+
+  // ---- Rubric helpers (essay / short-answer) ----
+  const showRubric = form.type === "essay" || form.type === "others";
+  const rubric: RubricCriterion[] = form.rubric ?? [];
+  const rubricTotal = rubric.reduce((s, c) => s + (Number(c.maxPoints) || 0), 0);
+  const rubricMismatch = rubric.length > 0 && Math.abs(rubricTotal - Number(form.points)) > 0.01;
+
+  const updateRubric = (next: RubricCriterion[]) => setForm({ ...form, rubric: next });
+  const addCriterion = () => updateRubric([
+    ...rubric,
+    { criterion: "", description: "", maxPoints: 0 },
+  ]);
+  const updateCriterion = (i: number, patch: Partial<RubricCriterion>) => {
+    const next = rubric.slice();
+    next[i] = { ...next[i], ...patch };
+    updateRubric(next);
+  };
+  const removeCriterion = (i: number) => updateRubric(rubric.filter((_, idx) => idx !== i));
+  const fillDefaultRubric = () => updateRubric([
+    { criterion: "Correctness",  description: "Answer is factually accurate.",      maxPoints: Math.round(Number(form.points) * 0.4 * 100) / 100 },
+    { criterion: "Completeness", description: "Covers the key parts of the prompt.", maxPoints: Math.round(Number(form.points) * 0.4 * 100) / 100 },
+    { criterion: "Clarity",      description: "Well-organized and easy to follow.",  maxPoints: Math.round(Number(form.points) * 0.2 * 100) / 100 },
+  ]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -163,6 +186,82 @@ export const QuestionDialog = ({ open, onOpenChange, question, onSave }: Questio
                   {String.fromCharCode(65 + (form.correctAnswer as number || 0))}
                 </Badge>
               </p>
+            </div>
+          )}
+
+          {/* Rubric (essay / short-answer) — used for AI grading and manual grading guidance */}
+          {showRubric && (
+            <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  <Label className="text-xs font-medium uppercase tracking-wide text-primary mb-0">
+                    Grading rubric {rubric.length > 0 && (
+                      <span className="ml-2 text-muted-foreground normal-case">
+                        ({rubricTotal} / {form.points} pts)
+                      </span>
+                    )}
+                  </Label>
+                </div>
+                {rubric.length === 0 ? (
+                  <Button type="button" variant="outline" size="sm" onClick={fillDefaultRubric} className="h-7">
+                    Use default 3-criterion rubric
+                  </Button>
+                ) : (
+                  <Button type="button" variant="ghost" size="sm" onClick={addCriterion} className="h-7">
+                    <Plus className="h-3.5 w-3.5 mr-1" /> Add criterion
+                  </Button>
+                )}
+              </div>
+
+              {rubric.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Optional. Add criteria like <em>Correctness</em>, <em>Completeness</em>, <em>Clarity</em> — each with its own max points.
+                  When set, AI grading and instructors will score per-criterion. Total should equal the question's points.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {rubric.map((c, i) => (
+                    <div key={i} className="grid grid-cols-12 gap-2 items-start">
+                      <Input
+                        className="col-span-4 h-9 text-sm"
+                        placeholder="Criterion"
+                        value={c.criterion}
+                        onChange={(e) => updateCriterion(i, { criterion: e.target.value })}
+                      />
+                      <Input
+                        className="col-span-6 h-9 text-sm"
+                        placeholder="What earns points here?"
+                        value={c.description}
+                        onChange={(e) => updateCriterion(i, { description: e.target.value })}
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        className="col-span-1 h-9 text-sm text-center"
+                        placeholder="pts"
+                        value={c.maxPoints}
+                        onChange={(e) => updateCriterion(i, { maxPoints: Number(e.target.value) || 0 })}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="col-span-1 h-9 w-9 text-destructive justify-self-end"
+                        onClick={() => removeCriterion(i)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                  {rubricMismatch && (
+                    <p className="text-xs text-destructive">
+                      Rubric totals {rubricTotal} but question is worth {form.points} — adjust criteria or the question's points.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

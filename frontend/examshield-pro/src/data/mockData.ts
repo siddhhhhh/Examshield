@@ -30,6 +30,12 @@ export interface Exam {
   settings?: Record<string, unknown>;
 }
 
+export interface RubricCriterion {
+  criterion: string;
+  description: string;
+  maxPoints: number;
+}
+
 export interface Question {
   id: string;
   examId: string;
@@ -39,6 +45,7 @@ export interface Question {
   correctAnswer?: number;
   difficulty: "easy" | "medium" | "hard";
   points: number;
+  rubric?: RubricCriterion[];
 }
 
 export interface ExamAttempt {

@@ -1,0 +1,12 @@
+# IDE and Local Tooling
+.claude/
+.vscode/
+.idea/
+*.swp
+*.swo
+*.suo
+
+# OS Files
+.DS_Store
+Thumbs.db
+desktop.ini

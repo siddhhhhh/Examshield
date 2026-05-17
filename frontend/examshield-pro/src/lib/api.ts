@@ -254,6 +254,15 @@ async function apiDelete(path: string, accessToken: string): Promise<void> {
 }
 
 // --- Exam API ---
+export type DeliveryMode = "fixed" | "random_pool" | "adaptive";
+
+export interface AdaptiveConfig {
+  minQuestions?: number;
+  maxQuestions?: number;
+  targetStandardError?: number;
+  startDifficulty?: number;
+}
+
 export interface ApiExam {
   id: string;
   title: string;
@@ -269,6 +278,8 @@ export interface ApiExam {
   passingScore: number | null;
   maxAttempts: number;
   settings: Record<string, unknown>;
+  deliveryMode?: DeliveryMode;
+  adaptiveConfig?: AdaptiveConfig;
   createdAt: string;
   updatedAt: string;
   createdBy?: { id: string; firstName: string; lastName: string; email?: string };
@@ -286,6 +297,8 @@ export interface CreateExamPayload {
   passingScore?: number | null;
   maxAttempts?: number;
   settings?: Record<string, unknown>;
+  deliveryMode?: DeliveryMode;
+  adaptiveConfig?: AdaptiveConfig;
 }
 
 export interface UpdateExamPayload extends Partial<CreateExamPayload> {
@@ -334,6 +347,59 @@ export async function getExam(accessToken: string, id: string): Promise<ApiExam>
 
 export async function updateExam(accessToken: string, id: string, payload: UpdateExamPayload): Promise<ApiExam> {
   return apiPatch<ApiExam>(`/exams/${id}`, accessToken, payload);
+}
+
+// --- CAT / IRT ---
+
+export interface AdaptiveNextQuestionDone {
+  done: true;
+  abilityEstimate: number;
+  abilityStandardError: number | null;
+  deliveredCount: number;
+  responseCount?: number;
+  reason: "precision_reached" | "max_questions" | "pool_exhausted" | "no_items";
+}
+
+export interface AdaptiveNextQuestionItem {
+  done: false;
+  deliveredCount: number;
+  abilityEstimate: number;
+  abilityStandardError: number | null;
+  information: number;
+  question: {
+    id: string;
+    questionText: string;
+    questionType: string;
+    difficultyLevel: number | null;
+    points: number;
+    options: unknown;
+    metadata: Record<string, unknown>;
+  };
+}
+
+export type AdaptiveNextQuestionResponse = AdaptiveNextQuestionDone | AdaptiveNextQuestionItem;
+
+export async function getAdaptiveNextQuestion(
+  accessToken: string,
+  attemptId: string
+): Promise<AdaptiveNextQuestionResponse> {
+  return apiGet<AdaptiveNextQuestionResponse>(`/attempts/${attemptId}/next-question`, accessToken);
+}
+
+export interface CalibrateExamResult {
+  examId: string;
+  calibrated: number;
+  skipped: number;
+  items: Array<{ questionId: string; b: number; a: number; n: number; p: number }>;
+  calibratedAt?: string;
+}
+
+export async function calibrateExam(
+  accessToken: string,
+  examId: string,
+  opts?: { minResponses?: number }
+): Promise<CalibrateExamResult> {
+  return apiPost<CalibrateExamResult>(`/exams/${examId}/calibrate`, accessToken, opts ?? {});
 }
 
 export async function deleteExam(accessToken: string, id: string): Promise<void> {
@@ -397,6 +463,12 @@ export async function deleteQuestionBank(accessToken: string, id: string): Promi
   return apiDelete(`/question-banks/${id}`, accessToken);
 }
 
+export interface ApiRubricCriterion {
+  criterion: string;
+  description: string;
+  maxPoints: number;
+}
+
 export interface ApiQuestion {
   id: string;
   questionBankId: string;
@@ -407,6 +479,7 @@ export interface ApiQuestion {
   options: unknown;
   correctAnswer: unknown;
   metadata: Record<string, unknown>;
+  rubric?: ApiRubricCriterion[] | null;
   createdAt: string;
   updatedAt: string;
   questionBank?: { id: string; name: string };
@@ -463,6 +536,7 @@ export interface CreateQuestionPayload {
   options?: unknown;
   correctAnswer?: unknown;
   metadata?: unknown;
+  rubric?: ApiRubricCriterion[] | null;
 }
 
 export async function createQuestion(accessToken: string, payload: CreateQuestionPayload): Promise<ApiQuestion> {
@@ -619,6 +693,27 @@ export interface ExamSummary {
 
 export async function getExamAnalytics(accessToken: string, examId: string): Promise<ExamAnalytics> {
   return apiGet<ExamAnalytics>(`/exams/${examId}/analytics`, accessToken);
+}
+
+export interface QuestionStatsRow {
+  questionId: string;
+  examId: string;
+  orderIndex: number;
+  questionText: string | null;
+  questionType: string | null;
+  totalAttempts: number;
+  correctAttempts: number;
+  averageTimeSeconds: number | null;
+  difficultyIndex: number | null;     // IRT b
+  discriminationIndex: number | null; // IRT a
+  calibratedAt: string | null;
+}
+
+export async function getExamQuestionStatistics(
+  accessToken: string,
+  examId: string
+): Promise<QuestionStatsRow[]> {
+  return apiGet<QuestionStatsRow[]>(`/exams/${examId}/question-statistics`, accessToken);
 }
 
 export interface ExamScore {
@@ -827,6 +922,59 @@ export async function manualGradeAnswer(
   payload: { pointsAwarded?: number; feedback?: string; isCorrect?: boolean }
 ): Promise<unknown> {
   return apiPatch(`/answers/${answerId}`, accessToken, payload);
+}
+
+// --- AI Grading ---
+
+export interface AIGradeCriterionScore {
+  criterion: string;
+  points: number;
+  maxPoints: number;
+  reasoning: string;
+}
+
+export interface AIGradeSuggestion {
+  id: string;
+  answerId: string;
+  model: string;
+  suggestedPoints: number;
+  maxPoints: number;
+  suggestedFeedback: string;
+  perCriterionScores: AIGradeCriterionScore[];
+  confidence: number | null;
+  errorMessage: string | null;
+  acceptedById: string | null;
+  acceptedAt: string | null;
+  createdAt: string;
+}
+
+export async function generateAIGradeForAnswer(
+  accessToken: string,
+  answerId: string
+): Promise<AIGradeSuggestion> {
+  return apiPost<AIGradeSuggestion>(`/grading/answers/${answerId}/ai-grade`, accessToken, {});
+}
+
+export async function listAIGradeSuggestions(
+  accessToken: string,
+  answerId: string
+): Promise<AIGradeSuggestion[]> {
+  return apiGet<AIGradeSuggestion[]>(`/grading/answers/${answerId}/ai-suggestions`, accessToken);
+}
+
+export async function bulkAIGradeAttempt(
+  accessToken: string,
+  attemptId: string
+): Promise<{ attemptId: string; results: Array<{ answerId: string; suggestionId?: string; status: "ok" | "error"; confidence?: number; error?: string }> }> {
+  return apiPost(`/grading/attempts/${attemptId}/ai-grade`, accessToken, {});
+}
+
+export async function acceptAIGrade(
+  accessToken: string,
+  suggestionId: string,
+  override?: { pointsAwarded?: number; feedback?: string }
+): Promise<{ score: number; maxScore: number; percentage: number; suggestionId: string; answerId: string }> {
+  return apiPost(`/grading/ai-suggestions/${suggestionId}/accept`, accessToken, override ?? {});
 }
 
 // --- Attempts API (student exam flow) ---

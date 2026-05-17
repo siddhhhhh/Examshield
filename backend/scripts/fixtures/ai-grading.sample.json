@@ -1,0 +1,60 @@
+[
+  {
+    "questionText": "Explain the difference between TCP and UDP. Cover reliability, ordering, and a typical use case for each.",
+    "maxPoints": 10,
+    "rubric": [
+      { "criterion": "Correctness",  "description": "Statements about reliability and ordering are accurate.", "maxPoints": 4 },
+      { "criterion": "Completeness", "description": "Covers reliability, ordering, AND use cases for both.",   "maxPoints": 4 },
+      { "criterion": "Clarity",      "description": "Well-organized and easy to follow.",                       "maxPoints": 2 }
+    ],
+    "samples": [
+      {
+        "humanScore": 10,
+        "studentAnswer": "TCP is a connection-oriented protocol that guarantees reliable, in-order delivery via acknowledgments and retransmission, at the cost of higher overhead. UDP is connectionless and best-effort: packets may arrive out of order or be dropped, but latency is lower. TCP is used for things like web traffic and file transfer where correctness matters; UDP is used for live video, gaming, and DNS where speed matters more than perfect delivery."
+      },
+      {
+        "humanScore": 7,
+        "studentAnswer": "TCP is reliable and ordered. UDP is faster but can lose packets. TCP is used for websites and UDP for video calls."
+      },
+      {
+        "humanScore": 4,
+        "studentAnswer": "TCP is slower, UDP is faster. Both send data over the internet."
+      },
+      {
+        "humanScore": 1,
+        "studentAnswer": "TCP and UDP are programming languages used for networks."
+      },
+      {
+        "humanScore": 0,
+        "studentAnswer": ""
+      }
+    ]
+  },
+  {
+    "questionText": "What is the time complexity of binary search, and why? Briefly contrast it with linear search.",
+    "maxPoints": 6,
+    "rubric": [
+      { "criterion": "States complexity", "description": "Says O(log n) for binary, O(n) for linear.", "maxPoints": 2 },
+      { "criterion": "Justification",     "description": "Explains halving the search space each step.", "maxPoints": 3 },
+      { "criterion": "Clarity",           "description": "Concise and well-structured.",                "maxPoints": 1 }
+    ],
+    "samples": [
+      {
+        "humanScore": 6,
+        "studentAnswer": "Binary search runs in O(log n) because each comparison halves the remaining search space, so it takes at most log2(n) steps. Linear search is O(n) because in the worst case it examines every element. Binary search requires the array to be sorted; linear search does not."
+      },
+      {
+        "humanScore": 4,
+        "studentAnswer": "Binary search is O(log n) because it cuts the array in half each time. Linear search is O(n) since it checks each element."
+      },
+      {
+        "humanScore": 2,
+        "studentAnswer": "Binary search is fast. Linear search is slower."
+      },
+      {
+        "humanScore": 0,
+        "studentAnswer": "I don't know."
+      }
+    ]
+  }
+]

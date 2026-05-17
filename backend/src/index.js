@@ -1,9 +1,11 @@
 import 'dotenv/config';
+import { createServer } from 'http';
 import app from './app.js';
 import { PORT, NODE_ENV } from './constants.js';
 import { connectDatabase, disconnectDatabase } from './db/connection.js';
 import { connectRedis, disconnectRedis } from './db/redis.js';
 import { startEmailScheduler, stopEmailScheduler } from './services/emailCron.service.js';
+import { attachSocketServer, closeSocketServer } from './realtime/socketServer.js';
 
 // Part 1: Environment validation at startup
 const requiredEnvVars = ['DATABASE_URL', 'JWT_SECRET'];
@@ -41,11 +43,16 @@ const startServer = async () => {
     // Start email cron scheduler (loads active schedules from DB)
     await startEmailScheduler();
 
+    // Wrap Express in an HTTP server so we can attach Socket.IO to the same port.
+    const httpServer = createServer(app);
+    await attachSocketServer(httpServer);
+
     // Start server
-    server = app.listen(PORT, () => {
+    server = httpServer.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
       console.log(`📝 Environment: ${NODE_ENV}`);
       console.log(`🌐 API available at http://localhost:${PORT}`);
+      console.log(`🔌 WebSocket namespaces: /instructor, /student`);
     });
   } catch (error) {
     console.error('❌ Failed to start server:', error);
@@ -59,6 +66,7 @@ const gracefulShutdown = async (signal) => {
     server.close(async () => {
       try {
         stopEmailScheduler();
+        await closeSocketServer();
         await disconnectDatabase();
         await disconnectRedis();
         console.log('✅ Closed all connections');
